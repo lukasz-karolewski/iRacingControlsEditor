@@ -12,7 +12,7 @@ namespace ControlsEditor;
 public sealed partial class CaptureDialog : ContentDialog, IDisposable
 {
     readonly Workspace workspace;
-    readonly string? car;
+    readonly Scope scope;
     readonly BindingRow row;
     readonly Func<Guid, string> deviceName;
     readonly InputDevices? inputs;
@@ -23,9 +23,9 @@ public sealed partial class CaptureDialog : ContentDialog, IDisposable
 
     public Binding? Result { get; private set; }
 
-    public CaptureDialog(Workspace workspace, string? car, BindingRow row, IntPtr window, Func<Guid, string> deviceName)
+    public CaptureDialog(Workspace workspace, Scope scope, BindingRow row, IntPtr window, Func<Guid, string> deviceName)
     {
-        (this.workspace, this.car, this.row, this.deviceName) = (workspace, car, row, deviceName);
+        (this.workspace, this.scope, this.row, this.deviceName) = (workspace, scope, row, deviceName);
         axis = workspace.Allows(row.Name, BindingType.Axis);
         button = workspace.Allows(row.Name, BindingType.Button);
         keyboard = workspace.Allows(row.Name, BindingType.Keyboard);
@@ -75,7 +75,7 @@ public sealed partial class CaptureDialog : ContentDialog, IDisposable
     {
         Result = b;
         detected.Text = b.Describe(deviceName);
-        var others = workspace.Conflicts(car, row.Name, b);
+        var others = workspace.Conflicts(scope, row.Name, b);
         note.Text = others.Count == 0 ? "" : "Already used by " + string.Join(", ", others.Select(Controls.Label)) + ".";
         IsPrimaryButtonEnabled = true;
     }

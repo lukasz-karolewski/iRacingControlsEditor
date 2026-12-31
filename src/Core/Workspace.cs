@@ -3,24 +3,32 @@ namespace ControlsEditor.Core;
 public sealed record BindingChange(string Control, Binding Old, Binding New);
 
 /// <summary>A pending write. <see cref="Before"/> is null when the file will be created.</summary>
-public sealed record FileChange(string Path, string? Car, byte[]? Before, byte[] After, IReadOnlyList<BindingChange> Changes);
+public sealed record FileChange(string Root, string RelativePath, Scope Scope, byte[]? Before, byte[] After, IReadOnlyList<BindingChange> Changes)
+{
+    public string Path => System.IO.Path.Combine(Root, RelativePath);
+    public bool IsGroupFile => RelativePath == GroupStore.FileName;
+}
 
 /// <summary>
-/// The main controls.cfg plus every setups\{car}\controls.cfg. iRacing's car files are full copies;
-/// here a car holds only its differences from the main file, so main edits reach cars that do not override them.
+/// The main controls.cfg, every setups\{car}\controls.cfg, and our car groups. iRacing's car files are full
+/// copies; here a car or group holds only its differences. A binding comes from the car, else its group, else main.
 /// </summary>
 public sealed class Workspace
 {
     readonly string folder;
     readonly byte[] mainBytes;
     readonly ControlsFile main;
-    readonly Dictionary<string, Binding> mainEdits = [];
+    readonly Dictionary<string, Binding> saved, current;
     readonly Dictionary<string, byte[]> carBytes = [];
     readonly Dictionary<string, ControlsFile> carFiles = [];
     readonly Dictionary<string, Dictionary<string, Binding>> overrides = [];
+    readonly List<CarGroup> groups = [];
+    readonly byte[]? groupBytes;
+    readonly byte[] groupsAsLoaded;
 
     public IReadOnlyList<string> Cars { get; }
     public IReadOnlyList<string> Names => main.Names;
+    public IReadOnlyList<CarGroup> Groups => groups;
     /// <summary>Car files that could not be read. They are never written.</summary>
     public IReadOnlyDictionary<string, string> Unreadable { get; }
 
@@ -29,6 +37,11 @@ public sealed class Workspace
         folder = iRacingFolder;
         mainBytes = File.ReadAllBytes(MainPath);
         main = new(mainBytes);
+        saved = main.Names.ToDictionary(n => n, n => main[n]);
+        current = new(saved);
+        if (File.Exists(GroupPath)) groups = GroupStore.Read(groupBytes = File.ReadAllBytes(GroupPath));
+        groupsAsLoaded = GroupStore.Write(groups);
+
         var setups = Path.Combine(folder, "setups");
         Cars = Directory.Exists(setups)
             ? [.. Directory.GetDirectories(setups).Select(d => Path.GetFileName(d)!).Order(StringComparer.OrdinalIgnoreCase)] : [];
@@ -41,7 +54,8 @@ public sealed class Workspace
                 var file = new ControlsFile(bytes);
                 carBytes[car] = bytes;
                 carFiles[car] = file;
-                overrides[car] = file.Names.Where(main.Has).Where(n => !file[n].SameAs(main[n])).ToDictionary(n => n, n => file[n]);
+                overrides[car] = file.Names.Where(main.Has).Select(n => (Name: n, Binding: file[n]))
+                    .Where(x => !x.Binding.SameAs(Inherited(Scope.Car(car), x.Name))).ToDictionary(x => x.Name, x => x.Binding);
             }
             catch (Exception e) when (e is ControlsFileException or IOException or UnauthorizedAccessException) { bad[car] = e.Message; }
         }
@@ -49,74 +63,145 @@ public sealed class Workspace
     }
 
     public string MainPath => Path.Combine(folder, "controls.cfg");
-    public string CarPath(string car) => Path.Combine(folder, "setups", car, "controls.cfg");
+    public string GroupPath => Path.Combine(folder, GroupStore.FileName);
+    static string CarFile(string car) => Path.Combine("setups", car, "controls.cfg");
+    public string CarPath(string car) => Path.Combine(folder, CarFile(car));
 
     public bool HasFile(string car) => carFiles.ContainsKey(car);
-    public int OverrideCount(string car) => overrides.TryGetValue(car, out var o) ? o.Count : 0;
-    public bool IsOverridden(string? car, string name) => car is not null && overrides.TryGetValue(car, out var o) && o.ContainsKey(name);
+    public CarGroup? GroupOf(string car) => groups.FirstOrDefault(g => g.Cars.Contains(car));
+    CarGroup Group(string name) => groups.First(g => g.Name == name);
+
+    /// <summary>The scope's own bindings, or null for main or a car without any.</summary>
+    Dictionary<string, Binding>? Own(Scope s) => s.Kind switch
+    {
+        ScopeKind.Group => Group(s.Name).Bindings,
+        ScopeKind.Car => overrides.GetValueOrDefault(s.Name),
+        _ => null,
+    };
+
+    public int OverrideCount(Scope s) => Own(s)?.Keys.Count(main.Has) ?? 0;
+    public bool IsOverridden(Scope s, string name) => Own(s)?.ContainsKey(name) == true;
+
+    /// <summary>The group that supplies this car's binding, if its group sets one.</summary>
+    public CarGroup? GroupSource(Scope s, string name) =>
+        s.Kind == ScopeKind.Car && GroupOf(s.Name) is { } g && g.Bindings.ContainsKey(name) ? g : null;
 
     /// <summary>False when the car file predates this control or could not be read.</summary>
-    public bool CanEdit(string? car, string name) =>
-        car is null || !Unreadable.ContainsKey(car) && (!carFiles.TryGetValue(car, out var f) || f.Has(name));
+    public bool CanEdit(Scope s, string name) =>
+        s.Kind != ScopeKind.Car || !Unreadable.ContainsKey(s.Name) && (!carFiles.TryGetValue(s.Name, out var f) || f.Has(name));
 
     public bool Allows(string name, BindingType type) => main.Allows(name, type);
 
-    public Binding Get(string? car, string name) =>
-        car is not null && overrides.TryGetValue(car, out var o) && o.TryGetValue(name, out var b) ? b : mainEdits.GetValueOrDefault(name) ?? main[name];
+    public Binding Get(Scope s, string name) => Own(s)?.GetValueOrDefault(name) ?? Inherited(s, name);
 
-    public void Set(string? car, string name, Binding value)
+    /// <summary>What the scope would use without its own binding.</summary>
+    Binding Inherited(Scope s, string name) => GroupSource(s, name)?.Bindings[name] ?? current[name];
+
+    public void Set(Scope s, string name, Binding value)
     {
         if (value.Raw is null && !main.Allows(name, value.Type)) throw new ControlsFileException($"{name} does not accept that kind of input.");
-        if (!CanEdit(car, name)) throw new ControlsFileException($"{name} is not available in this car's file.");
-        if (car is null)
-        {
-            if (value.SameAs(main[name])) mainEdits.Remove(name); else mainEdits[name] = value;
-        }
-        else if (value.SameAs(Get(null, name))) Reset(car, name);
+        if (!CanEdit(s, name)) throw new ControlsFileException($"{name} is not available in this car's file.");
+        if (s.Kind == ScopeKind.Main) current[name] = value.SameAs(saved[name]) ? saved[name] : value;
+        else if (value.SameAs(Inherited(s, name))) Reset(s, name);
         else
         {
-            if (!overrides.TryGetValue(car, out var o)) overrides[car] = o = [];
-            o[name] = value;
+            if (Own(s) is not { } own) overrides[s.Name] = own = [];
+            own[name] = value;
         }
     }
 
-    /// <summary>Drop a car's override so it follows the main binding again.</summary>
-    public void Reset(string car, string name)
-    {
-        if (overrides.TryGetValue(car, out var o)) o.Remove(name);
-    }
+    /// <summary>Drop the scope's own binding so it follows its group or main again.</summary>
+    public void Reset(Scope s, string name) => Own(s)?.Remove(name);
 
     /// <summary>Other controls active at the same time that use the same input.</summary>
-    public IReadOnlyList<string> Conflicts(string? car, string name, Binding b)
+    public IReadOnlyList<string> Conflicts(Scope s, string name, Binding b)
     {
         if (b.Type == BindingType.None) return [];
-        return [.. Names.Where(n => n != name && Controls.Context(n) == Controls.Context(name) && Get(car, n).SameAs(b))];
+        return [.. Names.Where(n => n != name && Get(s, n).SameAs(b) && Controls.Context(n) == Controls.Context(name))];
     }
 
-    public IReadOnlyDictionary<Guid, int> DeviceUse()
+    /// <summary>Why a group cannot have this name, or null if it can.</summary>
+    public string? NameProblem(string name, CarGroup? self = null) =>
+        string.IsNullOrWhiteSpace(name) ? "Enter a name."
+        : groups.Any(g => g != self && g.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)) ? "Another group has this name." : null;
+
+    public CarGroup AddGroup(string name, IEnumerable<string> cars)
     {
-        var use = new Dictionary<Guid, int>();
-        foreach (var b in Names.Select(n => Get(null, n)).Concat(overrides.Values.SelectMany(o => o.Values)).Where(b => b.UsesDevice))
-            use[b.Device] = use.GetValueOrDefault(b.Device) + 1;
-        return use;
+        if (NameProblem(name) is { } problem) throw new ControlsFileException(problem);
+        var g = new CarGroup { Name = name.Trim() };
+        groups.Add(g);
+        SetCars(g, cars);
+        return g;
     }
 
-    /// <summary>Move every binding, main and per car, from one device to another.</summary>
+    public void RenameGroup(CarGroup group, string name)
+    {
+        if (NameProblem(name, group) is { } problem) throw new ControlsFileException(problem);
+        group.Name = name.Trim();
+    }
+
+    /// <summary>Set the members. Cars taken from another group leave it; each keeps its own bindings.</summary>
+    public void SetCars(CarGroup group, IEnumerable<string> cars)
+    {
+        var wanted = cars.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var affected = wanted.Union(group.Cars).ToList();
+        foreach (var g in groups) g.Cars.ExceptWith(wanted);
+        group.Cars.Clear();
+        group.Cars.UnionWith(wanted);
+        DropRedundant(affected);
+    }
+
+    public void MoveCar(string car, CarGroup? to)
+    {
+        foreach (var g in groups) g.Cars.Remove(car);
+        to?.Cars.Add(car);
+        DropRedundant([car]);
+    }
+
+    /// <summary>Its cars go back to following main, keeping their own bindings.</summary>
+    public void DeleteGroup(CarGroup group)
+    {
+        groups.Remove(group);
+        DropRedundant(group.Cars);
+    }
+
+    /// <summary>Add the suggested groups that do not exist yet, using only cars that are not in a group.</summary>
+    public int AddSuggestedGroups()
+    {
+        int n = 0;
+        foreach (var s in GroupStore.Suggest(Cars.Where(c => GroupOf(c) is null)).Where(s => NameProblem(s.Name) is null))
+        {
+            AddGroup(s.Name, s.Cars);
+            n++;
+        }
+        return n;
+    }
+
+    void DropRedundant(IEnumerable<string> cars)
+    {
+        foreach (var car in cars)
+            if (overrides.TryGetValue(car, out var own))
+                foreach (var n in own.Keys.Where(n => own[n].SameAs(Inherited(Scope.Car(car), n))).ToList()) own.Remove(n);
+    }
+
+    IEnumerable<Dictionary<string, Binding>> AllBindings() => [current, .. groups.Select(g => g.Bindings), .. overrides.Values];
+
+    public IReadOnlyDictionary<Guid, int> DeviceUse() =>
+        AllBindings().SelectMany(d => d.Values).Where(b => b.UsesDevice).GroupBy(b => b.Device).ToDictionary(g => g.Key, g => g.Count());
+
+    /// <summary>Move every binding, in main, groups and cars, from one device to another.</summary>
     public int ReplaceDevice(Guid from, Guid to, Guid product)
     {
         int count = 0;
-        // Cars first, so an override is compared with the main binding only after both have moved.
-        var moves = overrides.SelectMany(o => o.Value.Select(kv => (Car: (string?)o.Key, kv.Key, kv.Value)))
-            .Concat(Names.Select(n => (Car: (string?)null, Key: n, Value: Get(null, n))))
-            .Where(m => m.Value.UsesDevice && m.Value.Device == from).ToList();
-        foreach (var (car, name, b) in moves)
-        {
-            var moved = b with { Device = to, Product = product };
-            if (car is null) Set(null, name, moved); else overrides[car][name] = moved;
-            count++;
-        }
-        foreach (var o in overrides.Values)
-            foreach (var n in o.Keys.Where(n => o[n].SameAs(Get(null, n))).ToList()) o.Remove(n);
+        foreach (var d in AllBindings())
+            foreach (var n in d.Keys.Where(n => d[n].UsesDevice && d[n].Device == from).ToList())
+            {
+                d[n] = d[n] with { Device = to, Product = product };
+                count++;
+            }
+        foreach (var g in groups)
+            foreach (var n in g.Bindings.Keys.Where(n => main.Has(n) && g.Bindings[n].SameAs(current[n])).ToList()) g.Bindings.Remove(n);
+        DropRedundant(overrides.Keys);
         return count;
     }
 
@@ -124,25 +209,29 @@ public sealed class Workspace
     {
         var plan = new List<FileChange>();
         var newMain = new ControlsFile(mainBytes);
-        void Add(string path, string? car, byte[]? before, ControlsFile target, IEnumerable<string> names)
+        void Add(string path, Scope s, byte[]? before, ControlsFile target, IEnumerable<string> names, bool always = false)
         {
             var changes = new List<BindingChange>();
             foreach (var n in names)
             {
-                var (old, want) = (target[n], Get(car, n));
+                var (old, want) = (target[n], Get(s, n));
                 if (old.SameAs(want)) continue;
                 target[n] = want;
                 changes.Add(new(n, old, want));
             }
-            if (changes.Count > 0) plan.Add(new(path, car, before, target.ToBytes(), changes));
+            if (changes.Count > 0 || always) plan.Add(new(folder, path, s, before, target.ToBytes(), changes));
         }
-        Add(MainPath, null, mainBytes, newMain, Names);
+        Add("controls.cfg", Scope.Main, mainBytes, newMain, Names);
+        var after = GroupStore.Write(groups);
+        if (!after.AsSpan().SequenceEqual(groupsAsLoaded)) plan.Add(new(folder, GroupStore.FileName, Scope.Main, groupBytes, after, []));
         foreach (var car in Cars.Where(c => !Unreadable.ContainsKey(c)))
         {
+            var s = Scope.Car(car);
             if (carFiles.TryGetValue(car, out var f))
-                Add(CarPath(car), car, carBytes[car], new(carBytes[car]), f.Names.Where(main.Has));
-            else if (OverrideCount(car) > 0)
-                Add(CarPath(car), car, null, new(newMain.ToBytes()), Names);
+                Add(CarFile(car), s, carBytes[car], new(carBytes[car]), f.Names.Where(main.Has));
+            else if (OverrideCount(s) > 0 || GroupOf(car)?.Bindings.Count > 0)
+                // Even if it matches main: the file is what records that this car differs from its group.
+                Add(CarFile(car), s, null, new(newMain.ToBytes()), Names, always: true);
         }
         return plan;
     }
@@ -157,9 +246,9 @@ public sealed class Workspace
         }
         foreach (var c in plan.Where(c => c.Before is not null))
         {
-            var dir = c.Car is null ? backupFolder : Path.Combine(backupFolder, "setups", c.Car);
-            Directory.CreateDirectory(dir);
-            File.WriteAllBytes(Path.Combine(dir, "controls.cfg"), c.Before!);
+            var backup = Path.Combine(backupFolder, c.RelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+            File.WriteAllBytes(backup, c.Before!);
         }
         foreach (var c in plan) File.WriteAllBytes(c.Path + ".tmp", c.After);
         foreach (var c in plan) File.Move(c.Path + ".tmp", c.Path, overwrite: true);

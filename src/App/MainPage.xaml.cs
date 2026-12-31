@@ -7,16 +7,16 @@ namespace ControlsEditor;
 
 public sealed partial class MainPage : Page
 {
-    static readonly string[] ShowOptions = ["All controls", "Assigned", "Not assigned", "Custom for this car", "Conflicts", "Device not connected"];
+    static readonly string[] ShowOptions = ["All controls", "Assigned", "Not assigned", "Custom here", "Conflicts", "Device not connected"];
 
     readonly string folder;
     readonly IntPtr window;
     Workspace? workspace;
     IReadOnlyList<InputDevice> devices = [];
     Dictionary<Guid, string> knownNames = [];
-    List<CarRow> cars = [];
+    List<ScopeRow> scopes = [];
     List<BindingRow> rows = [];
-    string? car;
+    Scope scope = Scope.Main;
     bool loading, dialogOpen;
 
     public MainPage(string folder, IntPtr window)
@@ -43,15 +43,15 @@ public sealed partial class MainPage : Page
             Say(InfoBarSeverity.Error, "Could not open your iRacing controls", $"{e.Message}\nTo use another folder, start the app with --folder <path>.");
             Heading.Text = "No controls loaded";
             BindingList.ItemsSource = CarList.ItemsSource = null;
-            SaveButton.IsEnabled = false;
+            SaveButton.IsEnabled = NewGroupButton.IsEnabled = false;
+            GroupTools.Visibility = GroupBox.Visibility = Visibility.Collapsed;
             return false;
         }
         Message.IsOpen = false;
         knownNames = JoyCalib.ReadNames(folder);
         RefreshDevices();
-        cars = [new CarRow(null), .. workspace.Cars.Select(c => new CarRow(c))];
+        NewGroupButton.IsEnabled = true;
         rows = [.. workspace.Names.Select(n => new BindingRow(n))];
-        if (car is not null && !workspace.Cars.Contains(car)) car = null;
         RefreshAll();
         return true;
     }
@@ -75,8 +75,11 @@ public sealed partial class MainPage : Page
     void RefreshAll()
     {
         if (workspace is null) return;
-        foreach (var c in cars) c.Refresh(workspace);
-        foreach (var r in rows) r.Refresh(workspace, car, DeviceName, Connected);
+        scopes = [new(Scope.Main), .. workspace.Groups.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).Select(g => new ScopeRow(Scope.Group(g.Name))),
+            .. workspace.Cars.Select(c => new ScopeRow(Scope.Car(c)))];
+        if (scopes.All(s => s.Scope != scope)) scope = Scope.Main;
+        foreach (var s in scopes) s.Refresh(workspace);
+        foreach (var r in rows) r.Refresh(workspace, scope, DeviceName, Connected);
         ApplyCarFilter();
         ApplyFilter();
         RefreshStatus();
@@ -88,17 +91,34 @@ public sealed partial class MainPage : Page
         SaveButton.IsEnabled = plan.Count > 0;
         ReloadButton.Content = plan.Count > 0 ? "Discard changes" : "Reload";
         Status.Text = plan.Count == 0 ? "No unsaved changes" : $"Unsaved changes in {plan.Count} file{(plan.Count == 1 ? "" : "s")}";
-        Heading.Text = car ?? "All cars";
-        Subheading.Text = car is null ? "These bindings apply to every car, except where a car has its own."
-            : workspace.Unreadable.TryGetValue(car, out var why) ? $"This car's file could not be read and will not be changed: {why}"
-            : "Changes here apply to this car only. Everything else follows the main bindings.";
+        var group = CurrentGroup;
+        Heading.Text = scope.Kind == ScopeKind.Main ? "All cars" : scope.Name;
+        Subheading.Text = scope.Kind switch
+        {
+            ScopeKind.Main => "These bindings apply to every car, except where its group or the car itself has its own.",
+            ScopeKind.Group => "Changes here apply to the cars in this group, except where a car has its own. Everything else follows the main bindings.",
+            _ when workspace.Unreadable.TryGetValue(scope.Name, out var why) => $"This car's file could not be read and will not be changed: {why}",
+            _ => $"Changes here apply to this car only. Everything else follows {(group is null ? "" : $"the group {group.Name}, then ")}the main bindings.",
+        };
+        GroupTools.Visibility = scope.Kind == ScopeKind.Group ? Visibility.Visible : Visibility.Collapsed;
+        GroupBox.Visibility = scope.Kind == ScopeKind.Car && workspace.Groups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        loading = true;
+        var names = new[] { "No group" }.Concat(workspace.Groups.Select(g => g.Name)).ToList();
+        GroupBox.ItemsSource = names;
+        GroupBox.SelectedIndex = group is null ? 0 : names.IndexOf(group.Name, 1);
+        GroupBox.IsEnabled = scope.Kind == ScopeKind.Car && !workspace.Unreadable.ContainsKey(scope.Name);
+        loading = false;
     }
+
+    /// <summary>The selected group, or the selected car's group.</summary>
+    CarGroup? CurrentGroup => scope.Kind == ScopeKind.Car ? workspace!.GroupOf(scope.Name)
+        : workspace!.Groups.FirstOrDefault(g => scope == Scope.Group(g.Name));
 
     /// <summary>After an edit: update in place, so the list keeps its scroll position.</summary>
     void Edited()
     {
-        cars.FirstOrDefault(c => c.Car == car)?.Refresh(workspace!);
-        foreach (var r in rows) r.Refresh(workspace!, car, DeviceName, Connected);
+        foreach (var s in scopes) s.Refresh(workspace!);
+        foreach (var r in rows) r.Refresh(workspace!, scope, DeviceName, Connected);
         RefreshStatus();
     }
 
@@ -106,10 +126,11 @@ public sealed partial class MainPage : Page
     {
         loading = true;
         var q = CarSearch.Text.Trim();
-        var shown = cars.Where(c => c.Car is null || c.Car == car
-            || c.Title.Contains(q, StringComparison.OrdinalIgnoreCase) && (CustomOnly.IsChecked != true || c.Customized)).ToList();
+        var shown = scopes.Where(s => s.Scope == Scope.Main || s.Scope == scope
+            || (s.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || s.GroupName.Contains(q, StringComparison.OrdinalIgnoreCase))
+                && (CustomOnly.IsChecked != true || s.Customized)).ToList();
         CarList.ItemsSource = shown;
-        CarList.SelectedItem = shown.First(c => c.Car == car);
+        CarList.SelectedItem = shown.First(s => s.Scope == scope);
         loading = false;
     }
 
@@ -132,26 +153,26 @@ public sealed partial class MainPage : Page
 
     void Car_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (loading || workspace is null || CarList.SelectedItem is not CarRow row) return;
-        car = row.Car;
-        foreach (var r in rows) r.Refresh(workspace, car, DeviceName, Connected);
+        if (loading || workspace is null || CarList.SelectedItem is not ScopeRow row) return;
+        scope = row.Scope;
+        foreach (var r in rows) r.Refresh(workspace, scope, DeviceName, Connected);
         ApplyFilter();
         RefreshStatus();
     }
 
     static BindingRow RowOf(object sender) => (BindingRow)((FrameworkElement)sender).Tag;
 
-    void Clear_Click(object sender, RoutedEventArgs e) => Try(() => workspace!.Set(car, RowOf(sender).Name, Binding.None));
-    void Reset_Click(object sender, RoutedEventArgs e) => Try(() => workspace!.Reset(car!, RowOf(sender).Name));
+    void Clear_Click(object sender, RoutedEventArgs e) => Try(() => workspace!.Set(scope, RowOf(sender).Name, Binding.None));
+    void Reset_Click(object sender, RoutedEventArgs e) => Try(() => workspace!.Reset(scope, RowOf(sender).Name));
 
     async void Bind_Click(object sender, RoutedEventArgs e)
     {
         var row = RowOf(sender);
-        using var dialog = new CaptureDialog(workspace!, car, row, window, DeviceName);
+        using var dialog = new CaptureDialog(workspace!, scope, row, window, DeviceName);
         if (await ShowAsync(dialog) == ContentDialogResult.Primary && dialog.Result is { } b)
         {
             RefreshDevices();
-            Try(() => workspace!.Set(car, row.Name, b));
+            Try(() => workspace!.Set(scope, row.Name, b));
         }
     }
 
@@ -159,6 +180,57 @@ public sealed partial class MainPage : Page
     {
         try { edit(); Edited(); }
         catch (ControlsFileException e) { Say(InfoBarSeverity.Error, "Not changed", e.Message); }
+    }
+
+    async void NewGroup_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new GroupDialog(workspace!, null);
+        switch (await ShowAsync(dialog))
+        {
+            case ContentDialogResult.Primary:
+                scope = Scope.Group(workspace!.AddGroup(dialog.GroupName, dialog.SelectedCars).Name);
+                break;
+            case ContentDialogResult.Secondary:
+                int n = workspace!.AddSuggestedGroups();
+                Say(InfoBarSeverity.Informational, n == 0 ? "No groups to add" : $"Added {n} group{(n == 1 ? "" : "s")}",
+                    n == 0 ? "The suggested groups exist already, or their cars are in other groups." : "They were guessed from folder names, so check their cars. Bindings have not changed.");
+                break;
+            default: return;
+        }
+        RefreshAll();
+    }
+
+    async void EditGroup_Click(object sender, RoutedEventArgs e)
+    {
+        var group = CurrentGroup!;
+        var dialog = new GroupDialog(workspace!, group);
+        if (await ShowAsync(dialog) != ContentDialogResult.Primary) return;
+        // Members whose folder is missing on this PC are not listed in the dialog; keep them.
+        var cars = dialog.SelectedCars.Concat(group.Cars.Except(workspace!.Cars, StringComparer.OrdinalIgnoreCase)).ToList();
+        workspace.RenameGroup(group, dialog.GroupName);
+        workspace.SetCars(group, cars);
+        scope = Scope.Group(group.Name);
+        RefreshAll();
+    }
+
+    async void DeleteGroup_Click(object sender, RoutedEventArgs e)
+    {
+        var group = CurrentGroup!;
+        if (await ShowAsync(new ContentDialog
+        {
+            Title = $"Delete the group {group.Name}?", PrimaryButtonText = "Delete", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close,
+            Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Its cars go back to the main bindings and keep their own custom ones. Nothing is written until you save." },
+        }) != ContentDialogResult.Primary) return;
+        workspace!.DeleteGroup(group);
+        RefreshAll();
+    }
+
+    void Group_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (loading || workspace is null || scope.Kind != ScopeKind.Car || GroupBox.SelectedIndex < 0) return;
+        workspace.MoveCar(scope.Name, GroupBox.SelectedIndex == 0 ? null : workspace.Groups[GroupBox.SelectedIndex - 1]);
+        // Not from inside the event: refreshing replaces the list this selection came from.
+        DispatcherQueue.TryEnqueue(Edited);
     }
 
     async void Devices_Click(object sender, RoutedEventArgs e)
@@ -182,7 +254,7 @@ public sealed partial class MainPage : Page
         {
             panel.Children.Add(from);
             panel.Children.Add(to);
-            panel.Children.Add(new TextBlock { Text = "This applies to the main bindings and every car. Button numbers stay the same.", TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = "This applies to the main bindings, every group and every car. Button numbers stay the same.", TextWrapping = TextWrapping.Wrap });
         }
         var dialog = new ContentDialog
         {
@@ -202,14 +274,16 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>Product GUID of an unplugged device, from a binding that recorded it.</summary>
-    Guid ProductOf(Guid g) => workspace!.Names.Select(n => workspace.Get(null, n)).FirstOrDefault(b => b.UsesDevice && b.Device == g && b.Product != default)?.Product ?? default;
+    Guid ProductOf(Guid g) => workspace!.Names.Select(n => workspace.Get(Scope.Main, n)).FirstOrDefault(b => b.UsesDevice && b.Device == g && b.Product != default)?.Product ?? default;
 
     async void Save_Click(object sender, RoutedEventArgs e)
     {
         var plan = workspace!.Plan();
-        var text = string.Join("\n\n", plan.Select(f =>
-            $"{f.Car ?? "All cars"}{(f.Before is null ? " (new file)" : "")}\n" + string.Join("\n", f.Changes.Select(c =>
-                $"    {Controls.Label(c.Control)}:  {Text(c.Old)}  →  {Text(c.New)}"))));
+        // Cars in a group usually get the same changes, so list those cars together.
+        var text = string.Join("\n\n", plan.GroupBy(f => (New: f.Before is null, Changes: f.IsGroupFile ? "Your groups and which cars are in them"
+                : f.Changes.Count == 0 ? "    Same as the main bindings, not its group's" : string.Join("\n", f.Changes.Select(c => $"    {Controls.Label(c.Control)}:  {Text(c.Old)}  →  {Text(c.New)}"))))
+            .Select(g => g.First().IsGroupFile ? g.Key.Changes
+                : $"{(g.Count() > 1 ? $"{g.Count()} cars: " : "")}{string.Join(", ", g.Select(f => f.Scope == Scope.Main ? "All cars" : f.Scope.Name))}{(g.Key.New ? " (new)" : "")}\n{g.Key.Changes}"));
         string Text(Binding b) => b == Binding.None ? "not assigned" : b.Describe(DeviceName);
         var dialog = new ContentDialog
         {
@@ -230,7 +304,7 @@ public sealed partial class MainPage : Page
             Say(InfoBarSeverity.Error, "Could not save", ex.Message);
             return;
         }
-        if (Load()) Say(InfoBarSeverity.Success, "Saved", Directory.Exists(backup) ? $"The previous files are in {backup}" : "New car files were created.");
+        if (Load()) Say(InfoBarSeverity.Success, "Saved", Directory.Exists(backup) ? $"The previous files are in {backup}" : "Only new files were created.");
     }
 
     async void Reload_Click(object sender, RoutedEventArgs e)

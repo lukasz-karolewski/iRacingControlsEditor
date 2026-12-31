@@ -13,12 +13,13 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <TextBox x:Name="CarSearch" PlaceholderText="Find a car" AutomationProperties.Name="Find a car" TextChanged="CarFilter_Changed" />
+            <TextBox x:Name="CarSearch" PlaceholderText="Find a car or group" AutomationProperties.Name="Find a car or group" TextChanged="CarFilter_Changed" />
             <CheckBox x:Name="CustomOnly" Grid.Row="1" Content="Customized cars only" Click="CarFilter_Changed" />
-            <ListView x:Name="CarList" Grid.Row="2" AutomationProperties.Name="Cars" SelectionChanged="Car_Changed">
+            <ListView x:Name="CarList" Grid.Row="2" AutomationProperties.Name="Cars and groups" SelectionChanged="Car_Changed">
                 <ListView.ItemTemplate>
-                    <DataTemplate x:DataType="local:CarRow">
+                    <DataTemplate x:DataType="local:ScopeRow">
                         <StackPanel Padding="0,8">
                             <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{x:Bind Detail, Mode=OneWay}" Visibility="{x:Bind DetailVisibility, Mode=OneWay}"
@@ -27,6 +28,7 @@
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
+            <Button x:Name="NewGroupButton" Grid.Row="3" Content="New group…" HorizontalAlignment="Stretch" Click="NewGroup_Click" />
         </Grid>
 
         <Grid Grid.Column="1" Padding="24,16,24,12" RowSpacing="12" CornerRadius="8,0,0,0"
@@ -39,10 +41,21 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <StackPanel Spacing="2">
+            <Grid ColumnSpacing="16">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <StackPanel x:Name="GroupTools" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Visibility="Collapsed">
+                <Button Content="Edit group…" Click="EditGroup_Click" />
+                <Button Content="Delete group…" Click="DeleteGroup_Click" />
+              </StackPanel>
+              <ComboBox x:Name="GroupBox" Grid.Column="1" Header="Group" MinWidth="180" Visibility="Collapsed" SelectionChanged="Group_Changed" />
+              <StackPanel Spacing="2">
                 <TextBlock x:Name="Heading" Style="{ThemeResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                 <TextBlock x:Name="Subheading" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            </StackPanel>
+              </StackPanel>
+            </Grid>
 
             <InfoBar x:Name="Message" Grid.Row="1" />
 
@@ -81,15 +94,17 @@
                             </StackPanel>
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="{x:Bind BindingText, Mode=OneWay}" Opacity="{x:Bind TextOpacity, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="Custom for this car" Visibility="{x:Bind OverrideVisibility, Mode=OneWay}"
+                                <TextBlock Text="{x:Bind OverrideText, Mode=OneWay}" Visibility="{x:Bind OverrideVisibility, Mode=OneWay}"
                                     Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <TextBlock Text="{x:Bind Source, Mode=OneWay}" Visibility="{x:Bind SourceVisibility, Mode=OneWay}"
+                                    Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 <TextBlock Text="{x:Bind Conflict, Mode=OneWay}" Visibility="{x:Bind ConflictVisibility, Mode=OneWay}" TextWrapping="Wrap"
                                     Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
                                 <TextBlock Text="{x:Bind Offline, Mode=OneWay}" Visibility="{x:Bind OfflineVisibility, Mode=OneWay}"
                                     Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Button Content="Use main" Tag="{x:Bind}" Click="Reset_Click" Visibility="{x:Bind OverrideVisibility, Mode=OneWay}" AutomationProperties.Name="{x:Bind ResetName}" />
+                                <Button Content="{x:Bind ResetText, Mode=OneWay}" Tag="{x:Bind}" Click="Reset_Click" Visibility="{x:Bind OverrideVisibility, Mode=OneWay}" AutomationProperties.Name="{x:Bind ResetName}" />
                                 <Button Content="Clear" Tag="{x:Bind}" Click="Clear_Click" IsEnabled="{x:Bind CanClear, Mode=OneWay}" AutomationProperties.Name="{x:Bind ClearName}" />
                                 <Button Content="Bind…" Tag="{x:Bind}" Click="Bind_Click" IsEnabled="{x:Bind CanEdit, Mode=OneWay}" AutomationProperties.Name="{x:Bind BindName}" />
                             </StackPanel>

@@ -88,10 +88,10 @@ public sealed class CoreTests : IDisposable
         carCfg["Gear2"] = Binding.ForKey('X', 0);
         var carPath = Car("a", carCfg.ToBytes()); var plain = Car("b");
         var w = Open();
-        Assert.Equal(1, w.OverrideCount("a"));
-        Assert.False(w.CanEdit("a", "CamInsert"));
-        w.Set(null, "Gear1", Binding.ForButton(Wheel, Product, 1));
-        w.Set(null, "Gear2", Binding.ForButton(Wheel, Product, 2));
+        Assert.Equal(1, w.OverrideCount(Scope.Car("a")));
+        Assert.False(w.CanEdit(Scope.Car("a"), "CamInsert"));
+        w.Set(Scope.Main, "Gear1", Binding.ForButton(Wheel, Product, 1));
+        w.Set(Scope.Main, "Gear2", Binding.ForButton(Wheel, Product, 2));
         Save(w);
         var a = new ControlsFile(File.ReadAllBytes(carPath));
         Assert.Equal(BindingType.Button, a["Gear1"].Type);
@@ -106,13 +106,13 @@ public sealed class CoreTests : IDisposable
     {
         var path = Car("a");
         var w = Open();
-        w.Set(null, "Gear1", Binding.ForKey('Q', 0));
-        w.Set("a", "Gear2", Binding.ForKey('W', 0));
+        w.Set(Scope.Main, "Gear1", Binding.ForKey('Q', 0));
+        w.Set(Scope.Car("a"), "Gear2", Binding.ForKey('W', 0));
         Save(w);
         var a = new ControlsFile(File.ReadAllBytes(path));
         Assert.Equal('Q', a["Gear1"].Key); Assert.Equal('W', a["Gear2"].Key);
         w = new(dir);
-        w.Reset("a", "Gear2");
+        w.Reset(Scope.Car("a"), "Gear2");
         Assert.Equal("Gear2", Assert.Single(Assert.Single(w.Plan()).Changes).Control);
     }
 
@@ -120,20 +120,20 @@ public sealed class CoreTests : IDisposable
     public void ConflictsRespectContext()
     {
         var w = Open(); var b = Binding.ForKey('A', 0);
-        w.Set(null, "Gear1", b); w.Set(null, "Gear2", b); w.Set(null, "CamInsert", b);
-        Assert.Equal(["Gear2"], w.Conflicts(null, "Gear1", b));
-        Assert.Empty(w.Conflicts(null, "CamInsert", b));
+        w.Set(Scope.Main, "Gear1", b); w.Set(Scope.Main, "Gear2", b); w.Set(Scope.Main, "CamInsert", b);
+        Assert.Equal(["Gear2"], w.Conflicts(Scope.Main, "Gear1", b));
+        Assert.Empty(w.Conflicts(Scope.Main, "CamInsert", b));
     }
 
     [Fact]
     public void ReplaceDeviceMovesMainAndCars()
     {
         Car("a"); var w = Open();
-        w.Set(null, "Gear1", Binding.ForButton(Old, default, 1));
-        w.Set("a", "Gear1", Binding.ForButton(Old, default, 2));
+        w.Set(Scope.Main, "Gear1", Binding.ForButton(Old, default, 1));
+        w.Set(Scope.Car("a"), "Gear1", Binding.ForButton(Old, default, 2));
         Assert.Equal(2, w.ReplaceDevice(Old, Wheel, Product));
-        Assert.Equal(Wheel, w.Get(null, "Gear1").Device);
-        Assert.Equal(Wheel, w.Get("a", "Gear1").Device);
+        Assert.Equal(Wheel, w.Get(Scope.Main, "Gear1").Device);
+        Assert.Equal(Wheel, w.Get(Scope.Car("a"), "Gear1").Device);
         Assert.False(w.DeviceUse().ContainsKey(Old));
     }
 
@@ -141,11 +141,115 @@ public sealed class CoreTests : IDisposable
     public void RefusesToOverwriteOutsideChanges()
     {
         var w = Open();
-        w.Set(null, "Gear1", Binding.ForKey('A', 0));
+        w.Set(Scope.Main, "Gear1", Binding.ForKey('A', 0));
         var other = Build(8, All); other[20] = 1;
         File.WriteAllBytes(w.MainPath, other);
         Assert.Throws<ControlsFileException>(() => Save(w));
         Assert.Equal(other, File.ReadAllBytes(w.MainPath));
+    }
+
+    static ControlsFile Read(string path) => new(File.ReadAllBytes(path));
+
+    [Fact]
+    public void GroupBindingsReachMembersOnly()
+    {
+        string a = Car("a"), b = Car("b"), c = Car("c");
+        var w = Open();
+        w.AddGroup("GT3", ["a", "b"]);
+        w.Set(Scope.Group("GT3"), "Gear1", Binding.ForKey('G', 0));
+        w.Set(Scope.Group("GT3"), "Gear2", Binding.ForKey('H', 0));
+        w.Set(Scope.Car("b"), "Gear2", Binding.None); // cleared for one car, although the group sets it
+        Save(w);
+        Assert.Equal('G', Read(a)["Gear1"].Key); Assert.Equal('H', Read(a)["Gear2"].Key);
+        Assert.Equal('G', Read(b)["Gear1"].Key); Assert.Equal(Binding.None, Read(b)["Gear2"]);
+        Assert.False(File.Exists(c));
+        Assert.Equal(Binding.None, Read(w.MainPath)["Gear1"]);
+
+        w = new(dir);
+        Assert.Empty(w.Plan());
+        Assert.Equal(0, w.OverrideCount(Scope.Car("a")));
+        Assert.Equal(1, w.OverrideCount(Scope.Car("b")));
+        w.Set(Scope.Main, "Gear1", Binding.ForKey('M', 0));
+        w.Set(Scope.Main, "Throttle", Binding.ForKey('T', 0));
+        Save(w);
+        Assert.Equal('G', Read(a)["Gear1"].Key); Assert.Equal('T', Read(a)["Throttle"].Key);
+    }
+
+    [Fact]
+    public void CarCanOptOutOfItsGroupsOnlyBinding()
+    {
+        var a = Car("a"); var w = Open();
+        w.AddGroup("GT3", ["a"]);
+        w.Set(Scope.Group("GT3"), "Gear1", Binding.ForKey('G', 0));
+        w.Set(Scope.Car("a"), "Gear1", Binding.None); // now identical to main
+        Save(w);
+        Assert.Equal(Binding.None, Read(a)["Gear1"]);
+        w = new(dir);
+        Assert.Empty(w.Plan());
+        Assert.True(w.IsOverridden(Scope.Car("a"), "Gear1"));
+    }
+
+    [Fact]
+    public void EmptyGroupCreatesNoCarFiles()
+    {
+        var a = Car("a"); var w = Open();
+        w.AddGroup("GT3", ["a"]);
+        Assert.True(Assert.Single(w.Plan()).IsGroupFile);
+        Save(w);
+        Assert.False(File.Exists(a));
+        Assert.Equal("GT3", new Workspace(dir).GroupOf("a")!.Name);
+    }
+
+    [Fact]
+    public void MovingAndDeletingKeepsCarBindings()
+    {
+        var a = Car("a"); var w = Open();
+        var x = w.AddGroup("X", ["a"]); var y = w.AddGroup("Y", []);
+        w.Set(Scope.Group("X"), "Gear1", Binding.ForKey('X', 0));
+        w.Set(Scope.Group("Y"), "Gear1", Binding.ForKey('Y', 0));
+        w.Set(Scope.Car("a"), "Gear2", Binding.ForKey('O', 0));
+        w.SetCars(y, ["a"]);
+        Assert.Empty(x.Cars);
+        Assert.Equal('Y', w.Get(Scope.Car("a"), "Gear1").Key);
+        w.RenameGroup(y, "Z");
+        Assert.Throws<ControlsFileException>(() => w.RenameGroup(y, "x"));
+        Save(w);
+        w = new(dir);
+        w.DeleteGroup(w.Groups.Single(g => g.Name == "Z"));
+        Save(w);
+        Assert.Equal(Binding.None, Read(a)["Gear1"]); Assert.Equal('O', Read(a)["Gear2"].Key);
+        Assert.Empty(new Workspace(dir).Plan());
+    }
+
+    [Fact]
+    public void GroupFileRoundTripsAllBindingKindsAndMissingCars()
+    {
+        var g = new CarGroup { Name = "G" };
+        g.Cars.Add("not installed");
+        g.Bindings["Throttle"] = Binding.ForAxis(Wheel, Product, 6, true);
+        g.Bindings["Gear1"] = Binding.ForButton(Wheel, Product, Binding.HatBase + 3);
+        g.Bindings["Gear2"] = Binding.ForKey('A', Keys.Ctrl);
+        g.Bindings["CamInsert"] = Binding.None;
+        var r = Assert.Single(GroupStore.Read(GroupStore.Write([g])));
+        Assert.Equal(g.Bindings, r.Bindings);
+        Assert.Contains("not installed", r.Cars);
+        Assert.Throws<ControlsFileException>(() => GroupStore.Read("{ oops"u8.ToArray()));
+    }
+
+    [Fact]
+    public void ReplaceDeviceCoversGroups()
+    {
+        Car("a"); var w = Open(); w.AddGroup("G", ["a"]);
+        w.Set(Scope.Group("G"), "Gear1", Binding.ForButton(Old, default, 1));
+        Assert.Equal(1, w.ReplaceDevice(Old, Wheel, Product));
+        Assert.Equal(Wheel, w.Get(Scope.Car("a"), "Gear1").Device);
+    }
+
+    [Fact]
+    public void SuggestionsFollowFolderNames()
+    {
+        var s = GroupStore.Suggest(["bmwm4gt3", "fordgt gt3", "bmwm4gt4", "acuraarx06gtp", "nissangtpzxt", "trucks silverado", "protrucks pro2lite", "mx5 cup"]);
+        Assert.Equal(["GT3:2", "GT4:1", "GTP:1", "Trucks:1", "Off-road trucks:1"], s.Select(g => $"{g.Name}:{g.Cars.Count}"));
     }
 
     /// <summary>Set IRACING_DIR to check real files: every binding must be understood and re-encode identically.</summary>

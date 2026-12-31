@@ -4,7 +4,10 @@ Windows app (WinUI 3, .NET 10) for editing iRacing key, button and axis bindings
 
 - **All cars** edits `Documents\iRacing\controls.cfg`.
 - **A car** edits `Documents\iRacing\setups\<car>\controls.cfg`. Only its differences from the main bindings are
-  treated as custom; everything else follows the main bindings when you save.
+  treated as custom; everything else follows its group, then the main bindings, when you save.
+- **A group** holds bindings shared by several cars, such as GT3. A car is in at most one group. Groups are this app's
+  idea, not iRacing's: they are stored in `Documents\iRacing\controls-editor-groups.json`, and saving writes the result
+  to each member's car file. The app can suggest groups based on folder names.
 - **Bind…** listens for a key, button, hat or axis. Conflicts and disconnected devices are flagged.
 - **Devices…** moves every binding from one device to another, for when Windows gives a wheel a new ID.
 - Saving shows every change first, and copies the old files to `%LOCALAPPDATA%\iRacingControlsEditor\backups`.

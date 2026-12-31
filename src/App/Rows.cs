@@ -11,22 +11,37 @@ public abstract class Row : INotifyPropertyChanged
     protected static Visibility Show(bool b) => b ? Visibility.Visible : Visibility.Collapsed;
 }
 
-/// <summary>An entry in the car list. A null car is the main file.</summary>
-public sealed class CarRow(string? car) : Row
+/// <summary>An entry in the list of things to edit: all cars, a group, or a car.</summary>
+public sealed class ScopeRow(Scope scope) : Row
 {
-    public string? Car => car;
-    public string Title => car ?? "All cars";
-    public override string ToString() => Title; // read out by screen readers
+    public Scope Scope => scope;
+    public string Title => scope.Kind == ScopeKind.Main ? "All cars" : scope.Name;
+    public override string ToString() => $"{Title}, {Detail}"; // read out by screen readers
     public string Detail { get; private set; } = "";
+    /// <summary>The car's group, so that searching for a group also finds its cars.</summary>
+    public string GroupName { get; private set; } = "";
     public bool Customized { get; private set; }
     public Visibility DetailVisibility => Show(Detail != "");
 
     public void Refresh(Workspace w)
     {
-        int n = car is null ? 0 : w.OverrideCount(car);
-        Customized = car is null || n > 0 || w.Unreadable.ContainsKey(car);
-        Detail = car is null ? "Main bindings" : w.Unreadable.ContainsKey(car) ? "File could not be read"
-            : n > 0 ? $"{n} custom binding{(n == 1 ? "" : "s")}" : w.HasFile(car) ? "Has a file, same as main" : "";
+        int n = w.OverrideCount(scope);
+        var custom = n > 0 ? $"{n} custom binding{(n == 1 ? "" : "s")}" : "";
+        var parts = new List<string>();
+        switch (scope.Kind)
+        {
+            case ScopeKind.Main: parts.Add("Main bindings"); break;
+            case ScopeKind.Group:
+                int cars = w.Groups.First(g => g.Name == scope.Name).Cars.Count;
+                parts.AddRange(["Group", $"{cars} car{(cars == 1 ? "" : "s")}", custom]);
+                break;
+            default:
+                GroupName = w.GroupOf(scope.Name)?.Name ?? "";
+                parts.AddRange(w.Unreadable.ContainsKey(scope.Name) ? ["File could not be read"] : [GroupName, custom]);
+                break;
+        }
+        Customized = scope.Kind != ScopeKind.Car || n > 0 || w.Unreadable.ContainsKey(scope.Name);
+        Detail = string.Join("  ·  ", parts.Where(p => p != ""));
         Changed();
     }
 }
@@ -42,25 +57,33 @@ public sealed class BindingRow(string name) : Row
     public string Conflict { get; private set; } = "";
     public string Offline { get; private set; } = "";
     public bool Overridden { get; private set; }
+    public string OverrideText { get; private set; } = "";
+    public string Source { get; private set; } = "";
+    public string ResetText { get; private set; } = "Use main";
     public bool CanEdit { get; private set; }
 
     public bool Assigned => Binding != Binding.None;
     public bool CanClear => CanEdit && Assigned;
     public double TextOpacity => Assigned ? 1 : 0.5;
     public Visibility OverrideVisibility => Show(Overridden);
+    public Visibility SourceVisibility => Show(Source != "");
     public Visibility ConflictVisibility => Show(Conflict != "");
     public Visibility OfflineVisibility => Show(Offline != "");
     public string BindName => $"Bind {Label}";
     public string ClearName => $"Clear {Label}";
-    public string ResetName => $"Reset {Label} to main";
+    public string ResetName => $"Reset {Label}";
 
-    public void Refresh(Workspace w, string? car, Func<Guid, string> deviceName, Func<Guid, bool> connected)
+    public void Refresh(Workspace w, Scope scope, Func<Guid, string> deviceName, Func<Guid, bool> connected)
     {
-        Binding = w.Get(car, name);
-        Overridden = w.IsOverridden(car, name);
-        CanEdit = w.CanEdit(car, name);
+        Binding = w.Get(scope, name);
+        Overridden = w.IsOverridden(scope, name);
+        var group = w.GroupSource(scope, name)?.Name;
+        OverrideText = scope.Kind == ScopeKind.Group ? "Custom for this group" : "Custom for this car";
+        Source = group is not null && !Overridden ? $"From group {group}" : "";
+        ResetText = group is null ? "Use main" : "Use group";
+        CanEdit = w.CanEdit(scope, name);
         BindingText = !CanEdit ? "Not in this car's file" : Assigned ? Binding.Describe(deviceName) : "Not assigned";
-        var others = w.Conflicts(car, name, Binding);
+        var others = w.Conflicts(scope, name, Binding);
         Conflict = others.Count == 0 ? "" : "Also used by " + string.Join(", ", others.Select(Controls.Label));
         Offline = Binding.UsesDevice && !connected(Binding.Device) ? "Device not connected" : "";
         Changed();
