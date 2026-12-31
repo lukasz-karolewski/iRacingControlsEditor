@@ -117,7 +117,7 @@
                 </ListView.ItemTemplate>
             </ListView>
 
-            <TextBlock x:Name="EmptyText" Grid.Row="3" Margin="4,16" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <TextBlock x:Name="EmptyText" Grid.Row="3" VerticalAlignment="Top" IsHitTestVisible="False" Margin="4,16" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
             <Grid Grid.Row="4" ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
