@@ -2,14 +2,19 @@
 
 Windows app (WinUI 3, .NET 10) for editing iRacing key, button and axis bindings, with per-car customization.
 
-- **All cars** edits `Documents\iRacing\controls.cfg`.
-- **A car** edits `Documents\iRacing\setups\<car>\controls.cfg`. Only its differences from the main bindings are
-  treated as custom; everything else follows its group, then the main bindings, when you save.
-- **A group** holds bindings shared by several cars, such as GT3. A car is in at most one group. Groups are this app's
-  idea, not iRacing's: they are stored in `Documents\iRacing\controls-editor-groups.json`, and saving writes the result
-  to each member's car file. Common ones (GT3, GT4, Trucks…) are there from the start.
+It edits iRacing's control profiles (2026 Season 3 and later), in `Documents\iRacing\profiles\controls\<profile>`.
+Older iRacing versions used `controls.cfg` and `setups\<car>\controls.cfg`, which this app no longer touches.
+
+- **All cars** edits the `Baseline` profile.
+- **A group** holds bindings shared by several cars, such as GT3, and becomes a profile with the group's name once it
+  has a binding of its own. Select that profile in iRacing's options when you drive one of its cars; this app does not
+  switch profiles. A car is in at most one group. Which cars are in a group is stored in
+  `Documents\iRacing\controls-editor-groups.json`. Common ones (GT3, GT4, Trucks…) are there from the start.
   "Visor tear-offs (no wipers)" holds the cars without a windshield, so one button can work the wipers or the tear-off,
   whichever the car has. iRacing gives every car without a windshield tear-offs; cars that are unclear were left out.
+- **A car** with bindings of its own gets a profile named after its iRacing folder.
+- Profiles are full copies. Only differences are treated as custom; the rest follows the group, then the main bindings,
+  when you save. Other profiles made in iRacing are left alone; add a group with the same name to edit one here.
 - **Bind…** listens for a key, button, hat or axis. If something else already uses that input, you can
   replace it or use it for both.
 - **Search** finds controls by name or key. With the cursor in the box, press a wheel button to see what it does.
@@ -18,7 +23,8 @@ Windows app (WinUI 3, .NET 10) for editing iRacing key, button and axis bindings
 - Saving shows every change first, and copies the old files to `%LOCALAPPDATA%\iRacingControlsEditor\backups`.
   It refuses to save while the sim is running or if a file changed on disk.
 
-If a main binding is changed inside iRacing, cars that already have a file keep the old binding and show it as custom.
+If a binding in `Baseline` is changed inside iRacing, the other profiles keep the old one and show it as custom.
+Deleting or renaming a group leaves its old profile in iRacing; delete it there.
 
 ## Build
 

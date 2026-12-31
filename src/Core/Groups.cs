@@ -14,7 +14,7 @@ public readonly record struct Scope(ScopeKind Kind, string Name)
 
 public enum ScopeKind { Main, Group, Car }
 
-/// <summary>Cars that share bindings. This is our concept: iRacing only sees the resulting car files.</summary>
+/// <summary>Cars that share bindings. iRacing sees each group that has bindings as a control profile.</summary>
 public sealed class CarGroup
 {
     public required string Name { get; set; }
@@ -50,6 +50,7 @@ public static class GroupStore
             {
                 if (string.IsNullOrWhiteSpace(g.Name) || groups.Any(x => x.Name.Equals(g.Name, StringComparison.OrdinalIgnoreCase)))
                     throw new ControlsFileException($"{FileName} has an unnamed or repeated group.");
+                if (!Workspace.IsProfileName(g.Name)) throw new ControlsFileException($"{FileName}: iRacing cannot use {g.Name} as a profile name.");
                 if ((g.Cars ?? []).FirstOrDefault(c => !seen.Add(c)) is { } twice)
                     throw new ControlsFileException($"{FileName} lists {twice} in more than one place.");
                 groups.Add(new()

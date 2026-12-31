@@ -37,11 +37,11 @@ public sealed class ScopeRow(Scope scope) : Row
             case ScopeKind.Main: parts.Add("Main bindings"); break;
             case ScopeKind.Group:
                 int cars = w.Groups.First(g => g.Name == scope.Name).Cars.Count;
-                parts.AddRange([$"{cars} car{(cars == 1 ? "" : "s")}", custom]);
+                parts.AddRange([$"{cars} car{(cars == 1 ? "" : "s")}", w.Unreadable.ContainsKey(scope.Name) ? "Profile could not be read" : custom]);
                 break;
             default:
                 GroupName = w.GroupOf(scope.Name)?.Name ?? "";
-                parts.AddRange(w.Unreadable.ContainsKey(scope.Name) ? ["File could not be read"] : [GroupName, custom]);
+                parts.AddRange(w.Unreadable.ContainsKey(scope.Name) ? ["Profile could not be read"] : [GroupName, custom]);
                 break;
         }
         Customized = scope.Kind != ScopeKind.Car || n > 0 || w.Unreadable.ContainsKey(scope.Name);
@@ -86,7 +86,7 @@ public sealed class BindingRow(string name) : Row
         Source = group is not null && !Overridden ? $"From group {group}" : "";
         ResetText = group is null ? "Use main" : "Use group";
         CanEdit = w.CanEdit(scope, name);
-        BindingText = !CanEdit ? "Not in this car's file" : Assigned ? Binding.Describe(deviceName) : "Not assigned";
+        BindingText = !CanEdit ? "Not in this profile" : Assigned ? Binding.Describe(deviceName) : "Not assigned";
         var others = w.Conflicts(scope, name, Binding);
         Conflict = others.Count == 0 ? "" : "Also used by " + string.Join(", ", others.Select(Controls.Label));
         Offline = Binding.UsesDevice && !connected(Binding.Device) ? "Device not connected" : "";

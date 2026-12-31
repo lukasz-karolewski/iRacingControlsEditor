@@ -30,14 +30,22 @@ public sealed class CoreTests : IDisposable
 
     string Car(string name, byte[]? cfg = null)
     {
-        var d = Directory.CreateDirectory(Path.Combine(dir, "setups", name)).FullName;
-        if (cfg is not null) File.WriteAllBytes(Path.Combine(d, "controls.cfg"), cfg);
-        return Path.Combine(d, "controls.cfg");
+        Directory.CreateDirectory(Path.Combine(dir, "setups", name));
+        if (cfg is not null) WriteProfile(name, cfg);
+        return ProfilePath(name);
+    }
+
+    string ProfilePath(string name) => Path.Combine(dir, "profiles", "controls", name, "controls.cfg");
+
+    void WriteProfile(string name, byte[] cfg)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ProfilePath(name))!);
+        File.WriteAllBytes(ProfilePath(name), cfg);
     }
 
     Workspace Open(byte[]? main = null)
     {
-        File.WriteAllBytes(Path.Combine(dir, "controls.cfg"), main ?? Build(8, All));
+        WriteProfile("Baseline", main ?? Build(8, All));
         return new(dir);
     }
 
@@ -97,7 +105,7 @@ public sealed class CoreTests : IDisposable
         Assert.Equal(BindingType.Button, a["Gear1"].Type);
         Assert.Equal('X', a["Gear2"].Key);
         Assert.False(File.Exists(plain));
-        Assert.Equal(carCfg.ToBytes(), File.ReadAllBytes(Path.Combine(dir, "backup", "setups", "a", "controls.cfg")));
+        Assert.Equal(carCfg.ToBytes(), File.ReadAllBytes(Path.Combine(dir, "backup", "profiles", "controls", "a", "controls.cfg")));
         Assert.Empty(new Workspace(dir).Plan());
     }
 
@@ -186,20 +194,50 @@ public sealed class CoreTests : IDisposable
         w.Set(Scope.Group("GT3"), "Gear2", Binding.ForKey('H', 0));
         w.Set(Scope.Car("b"), "Gear2", Binding.None); // cleared for one car, although the group sets it
         Save(w);
-        Assert.Equal('G', Read(a)["Gear1"].Key); Assert.Equal('H', Read(a)["Gear2"].Key);
+        var group = ProfilePath("GT3");
+        Assert.Equal('G', Read(group)["Gear1"].Key); Assert.Equal('H', Read(group)["Gear2"].Key);
         Assert.Equal('G', Read(b)["Gear1"].Key); Assert.Equal(Binding.None, Read(b)["Gear2"]);
-        Assert.False(File.Exists(c));
+        Assert.False(File.Exists(a)); Assert.False(File.Exists(c));
         Assert.Equal(Binding.None, Read(w.MainPath)["Gear1"]);
 
         w = new(dir);
         Assert.Empty(w.Plan());
-        Assert.Equal(0, w.OverrideCount(Scope.Car("a")));
+        Assert.Equal(["GT3", "b", "Baseline"], new[] { "a", "b", "c" }.Select(x => w.ProfileFor(Scope.Car(x))));
         Assert.Equal(1, w.OverrideCount(Scope.Car("b")));
         w.Set(Scope.Main, "Gear1", Binding.ForKey('M', 0));
         w.Set(Scope.Main, "Throttle", Binding.ForKey('T', 0));
         Save(w);
-        Assert.Equal('G', Read(a)["Gear1"].Key); Assert.Equal('T', Read(a)["Throttle"].Key);
+        Assert.Equal('G', Read(group)["Gear1"].Key); Assert.Equal('T', Read(group)["Throttle"].Key); Assert.Equal('T', Read(b)["Throttle"].Key);
     }
+
+    [Fact]
+    public void ProfileChangedInIRacingWinsOverStoredGroup()
+    {
+        Car("a"); var w = Open(); w.AddGroup("G", ["a"]);
+        w.Set(Scope.Group("G"), "Gear1", Binding.ForKey('G', 0));
+        Save(w);
+        var f = Read(ProfilePath("G")); f["Gear1"] = Binding.ForKey('N', 0); WriteProfile("G", f.ToBytes());
+        w = new(dir);
+        Assert.Equal('N', w.Get(Scope.Car("a"), "Gear1").Key);
+        Assert.Empty(w.Plan());
+    }
+
+    [Fact]
+    public void NewProfileGetsCalibrationAndTakesOverAnExistingOne()
+    {
+        var f = new ControlsFile(Build(8, All)); f["Gear2"] = Binding.ForKey('E', 0); WriteProfile("Mine", f.ToBytes());
+        var w = Open(); File.WriteAllText(Path.Combine(dir, "profiles", "controls", "Baseline", "joyCalib.yaml"), "x");
+        w.AddGroup("mine", []); w.AddGroup("New", []);
+        Assert.Equal('E', w.Get(Scope.Group("mine"), "Gear2").Key);
+        w.Set(Scope.Group("New"), "Gear1", Binding.ForKey('G', 0));
+        Save(w);
+        Assert.Equal("x", File.ReadAllText(Path.Combine(dir, "profiles", "controls", "New", "joyCalib.yaml")));
+        Assert.All(["Baseline", "a/b", "x.", "..", "a;b"], n => Assert.NotNull(w.NameProblem(n)));
+        Assert.Null(w.NameProblem("Visor tear-offs (no wipers)"));
+    }
+
+    [Fact]
+    public void ExplainsMissingProfiles() => Assert.Contains("Season 3", Assert.Throws<ControlsFileException>(() => new Workspace(dir)).Message);
 
     [Fact]
     public void CarCanOptOutOfItsGroupsOnlyBinding()
@@ -216,13 +254,13 @@ public sealed class CoreTests : IDisposable
     }
 
     [Fact]
-    public void EmptyGroupCreatesNoCarFiles()
+    public void EmptyGroupCreatesNoProfiles()
     {
         var a = Car("a"); var w = Open();
         w.AddGroup("GT3", ["a"]);
         Assert.True(Assert.Single(w.Plan()).IsGroupFile);
         Save(w);
-        Assert.False(File.Exists(a));
+        Assert.False(File.Exists(a)); Assert.False(File.Exists(ProfilePath("GT3")));
         Assert.Equal("GT3", new Workspace(dir).GroupOf("a")!.Name);
     }
 
@@ -326,7 +364,7 @@ public sealed class CoreTests : IDisposable
     {
         var real = Environment.GetEnvironmentVariable("IRACING_DIR");
         if (string.IsNullOrEmpty(real)) return;
-        var files = Directory.GetFiles(real, "controls.cfg").Concat(Directory.GetDirectories(Path.Combine(real, "setups")).Select(d => Path.Combine(d, "controls.cfg")).Where(File.Exists)).ToList();
+        var files = new[] { "profiles", "setups" }.SelectMany(d => Directory.GetFiles(Path.Combine(real, d), "controls.cfg", SearchOption.AllDirectories)).ToList();
         Assert.NotEmpty(files);
         foreach (var p in files)
         {
@@ -335,7 +373,7 @@ public sealed class CoreTests : IDisposable
             Assert.Equal(bytes, f.ToBytes());
         }
         var w = new Workspace(real);
-        Assert.Empty(w.Plan());
+        Assert.All(w.Plan(), c => Assert.Null(c.Before)); // opening must not want to change existing files
         Assert.DoesNotContain(w.Cars, c => CarCatalog.Name(c) == c);
     }
 }

@@ -98,15 +98,16 @@ public sealed partial class MainPage : Page
         var plan = workspace!.Plan();
         SaveButton.IsEnabled = plan.Count > 0;
         ReloadButton.Content = plan.Count > 0 ? "Discard changes" : "Reload";
-        Status.Text = plan.Count == 0 ? "No unsaved changes" : $"Unsaved changes in {plan.Count} file{(plan.Count == 1 ? "" : "s")}";
+        Status.Text = plan.Count == 0 ? "No unsaved changes" : "Unsaved changes";
         var group = CurrentGroup;
         Heading.Text = ScopeRow.TitleOf(scope);
         Subheading.Text = scope.Kind switch
         {
-            ScopeKind.Main => "These bindings apply to every car, except where its group or the car itself has its own.",
-            ScopeKind.Group => "Changes here apply to the cars in this group, except where a car has its own. Everything else follows the main bindings.",
-            _ when workspace.Unreadable.TryGetValue(scope.Name, out var why) => $"This car's file could not be read and will not be changed: {why}",
-            _ => $"Changes here apply to this car only. Everything else follows {(group is null ? "" : $"the group {group.Name}, then ")}the main bindings.",
+            ScopeKind.Main => $"iRacing profile: {Workspace.MainProfile}. Groups and cars follow these bindings, except where they have their own.",
+            _ when workspace.Unreadable.TryGetValue(scope.Name, out var why) => $"This profile could not be read and will not be changed: {why}",
+            ScopeKind.Group => (workspace.ProfileFor(scope) == Workspace.MainProfile ? "Bind something here to make an iRacing profile for this group."
+                : $"iRacing profile: {scope.Name}. Select it in iRacing's options when you drive one of these cars.") + " Everything else follows the main bindings.",
+            _ => $"iRacing profile to select: {workspace.ProfileFor(scope)}. Changes here make a profile for this car only. Everything else follows {(group is null ? "" : $"the group {group.Name}, then ")}the main bindings.",
         };
         GroupTools.Visibility = scope.Kind == ScopeKind.Group ? Visibility.Visible : Visibility.Collapsed;
         GroupBox.Visibility = scope.Kind == ScopeKind.Car && workspace.Groups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -274,7 +275,7 @@ public sealed partial class MainPage : Page
         if (await ShowAsync(new ContentDialog
         {
             Title = $"Delete the group {group.Name}?", PrimaryButtonText = "Delete", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close,
-            Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Its cars go back to the main bindings and keep their own custom ones. Nothing is written until you save." },
+            Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Its cars go back to the main bindings and keep their own custom ones. If the group has a profile in iRacing, it stays there until you delete it in iRacing." },
         }) != ContentDialogResult.Primary) return;
         workspace!.DeleteGroup(group);
         RefreshAll();
@@ -355,14 +356,14 @@ public sealed partial class MainPage : Page
     {
         var plan = workspace!.Plan();
         // Cars in a group usually get the same changes, so list those cars together.
-        var text = string.Join("\n\n", plan.GroupBy(f => (New: f.Before is null, Changes: f.IsGroupFile ? "Your groups and which cars are in them"
+        var text = string.Join("\n\n", plan.Where(f => !f.IsCalibration).GroupBy(f => (New: f.Before is null, Changes: f.IsGroupFile ? "Your groups and which cars are in them"
                 : f.Changes.Count == 0 ? "    Same as the main bindings, not its group's" : string.Join("\n", f.Changes.Select(c => $"    {Controls.Label(c.Control)}:  {Text(c.Old)}  →  {Text(c.New)}"))))
             .Select(g => g.First().IsGroupFile ? g.Key.Changes
-                : $"{(g.Count() > 1 ? $"{g.Count()} cars: " : "")}{string.Join(", ", g.Select(f => ScopeRow.TitleOf(f.Scope)))}{(g.Key.New ? " (new)" : "")}\n{g.Key.Changes}"));
+                : $"{(g.Count() > 1 ? $"{g.Count()} profiles: " : "")}{string.Join(", ", g.Select(f => f.Scope == Scope.Main ? $"All cars ({Workspace.MainProfile})" : ScopeRow.TitleOf(f.Scope)))}{(g.Key.New ? " (new profile)" : "")}\n{g.Key.Changes}"));
         string Text(Binding b) => b == Binding.None ? "not assigned" : b.Describe(DeviceName);
         var dialog = new ContentDialog
         {
-            Title = $"Save {plan.Count} file{(plan.Count == 1 ? "" : "s")}?",
+            Title = "Save these changes?",
             Content = new ScrollViewer { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true } },
             PrimaryButtonText = "Save", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
         };
