@@ -1,0 +1,113 @@
+<Page x:Class="ControlsEditor.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:ControlsEditor">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="290" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <Grid Padding="12,16,12,12" RowSpacing="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBox x:Name="CarSearch" PlaceholderText="Find a car" AutomationProperties.Name="Find a car" TextChanged="CarFilter_Changed" />
+            <CheckBox x:Name="CustomOnly" Grid.Row="1" Content="Customized cars only" Click="CarFilter_Changed" />
+            <ListView x:Name="CarList" Grid.Row="2" AutomationProperties.Name="Cars" SelectionChanged="Car_Changed">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:CarRow">
+                        <StackPanel Padding="0,8">
+                            <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{x:Bind Detail, Mode=OneWay}" Visibility="{x:Bind DetailVisibility, Mode=OneWay}"
+                                Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </Grid>
+
+        <Grid Grid.Column="1" Padding="24,16,24,12" RowSpacing="12" CornerRadius="8,0,0,0"
+            Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,1,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <StackPanel Spacing="2">
+                <TextBlock x:Name="Heading" Style="{ThemeResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="Subheading" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <InfoBar x:Name="Message" Grid.Row="1" />
+
+            <Grid Grid.Row="2" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="Search" PlaceholderText="Find a control, key or button" AutomationProperties.Name="Find a control" TextChanged="Filter_Changed" />
+                <ComboBox x:Name="CategoryBox" Grid.Column="1" MinWidth="170" AutomationProperties.Name="Category" SelectionChanged="Filter_Changed" />
+                <ComboBox x:Name="ShowBox" Grid.Column="2" MinWidth="170" AutomationProperties.Name="Show" SelectionChanged="Filter_Changed" />
+                <Button Grid.Column="3" Content="Devices…" Click="Devices_Click" />
+            </Grid>
+
+            <ListView x:Name="BindingList" Grid.Row="3" SelectionMode="None" AutomationProperties.Name="Bindings">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="IsTabStop" Value="False" />
+                        <Setter Property="Padding" Value="4,0,16,0" />
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:BindingRow">
+                        <Grid Padding="0,8" ColumnSpacing="16" MinHeight="56" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2*" />
+                                <ColumnDefinition Width="3*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Category}" Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind BindingText, Mode=OneWay}" Opacity="{x:Bind TextOpacity, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="Custom for this car" Visibility="{x:Bind OverrideVisibility, Mode=OneWay}"
+                                    Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <TextBlock Text="{x:Bind Conflict, Mode=OneWay}" Visibility="{x:Bind ConflictVisibility, Mode=OneWay}" TextWrapping="Wrap"
+                                    Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                                <TextBlock Text="{x:Bind Offline, Mode=OneWay}" Visibility="{x:Bind OfflineVisibility, Mode=OneWay}"
+                                    Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Button Content="Use main" Tag="{x:Bind}" Click="Reset_Click" Visibility="{x:Bind OverrideVisibility, Mode=OneWay}" AutomationProperties.Name="{x:Bind ResetName}" />
+                                <Button Content="Clear" Tag="{x:Bind}" Click="Clear_Click" IsEnabled="{x:Bind CanClear, Mode=OneWay}" AutomationProperties.Name="{x:Bind ClearName}" />
+                                <Button Content="Bind…" Tag="{x:Bind}" Click="Bind_Click" IsEnabled="{x:Bind CanEdit, Mode=OneWay}" AutomationProperties.Name="{x:Bind BindName}" />
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+
+            <Grid Grid.Row="4" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="Status" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button x:Name="ReloadButton" Grid.Column="1" Content="Reload" Click="Reload_Click" />
+                <Button x:Name="SaveButton" Grid.Column="2" Content="Review and save…" Style="{ThemeResource AccentButtonStyle}" Click="Save_Click" />
+            </Grid>
+        </Grid>
+    </Grid>
+</Page>
