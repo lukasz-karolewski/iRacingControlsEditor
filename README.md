@@ -10,6 +10,7 @@ Windows app (WinUI 3, .NET 10) for editing iRacing key, button and axis bindings
   to each member's car file. The app can suggest groups based on folder names.
 - **Bind…** listens for a key, button, hat or axis. Conflicts and disconnected devices are flagged.
 - **Devices…** moves every binding from one device to another, for when Windows gives a wheel a new ID.
+  Bindings whose input is already used on the new device are listed and stay where they are.
 - Saving shows every change first, and copies the old files to `%LOCALAPPDATA%\iRacingControlsEditor\backups`.
   It refuses to save while the sim is running or if a file changed on disk.
 

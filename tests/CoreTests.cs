@@ -237,6 +237,30 @@ public sealed class CoreTests : IDisposable
     }
 
     [Fact]
+    public void ReplaceDeviceNeverCreatesClashes()
+    {
+        Car("a"); Car("b"); var w = Open(); w.AddGroup("G", ["b"]);
+        w.Set(Scope.Main, "Gear1", Binding.ForButton(Old, default, 1));
+        w.Set(Scope.Main, "Gear2", Binding.ForButton(Wheel, Product, 1));          // same button on the new device
+        w.Set(Scope.Main, "CamInsert", Binding.ForButton(Old, default, 1));        // other context, so no clash
+        w.Set(Scope.Main, "Throttle", Binding.ForButton(Old, default, 5));
+        w.Set(Scope.Car("a"), "Gear2", Binding.ForButton(Wheel, Product, 5));      // clashes only in this car
+        w.Set(Scope.Group("G"), "Gear1", Binding.ForButton(Old, default, 7));      // free
+
+        var clashes = w.FindMoveClashes(Old, Wheel).OrderBy(c => c.Control).ToList();
+        Assert.Equal(["Gear1", "Throttle"], clashes.Select(c => c.Control));
+        Assert.All(clashes, c => { Assert.Equal(Scope.Main, c.Scope); Assert.Equal(["Gear2"], c.Others); });
+
+        Assert.Equal(2, w.ReplaceDevice(Old, Wheel, Product));
+        Assert.Equal(Old, w.Get(Scope.Main, "Gear1").Device);
+        Assert.Equal(Old, w.Get(Scope.Main, "Throttle").Device);
+        Assert.Equal(Wheel, w.Get(Scope.Main, "CamInsert").Device);
+        Assert.Equal(Wheel, w.Get(Scope.Car("b"), "Gear1").Device);
+        foreach (var s in new[] { Scope.Main, Scope.Group("G"), Scope.Car("a"), Scope.Car("b") })
+            Assert.All(w.Names, n => Assert.Empty(w.Conflicts(s, n, w.Get(s, n))));
+    }
+
+    [Fact]
     public void ReplaceDeviceCoversGroups()
     {
         Car("a"); var w = Open(); w.AddGroup("G", ["a"]);

@@ -2,6 +2,9 @@ namespace ControlsEditor.Core;
 
 public sealed record BindingChange(string Control, Binding Old, Binding New);
 
+/// <summary>A binding that cannot move to another device because <see cref="Others"/> already use that input there.</summary>
+public sealed record MoveClash(Scope Scope, string Control, Binding Binding, IReadOnlyList<string> Others);
+
 /// <summary>A pending write. <see cref="Before"/> is null when the file will be created.</summary>
 public sealed record FileChange(string Root, string RelativePath, Scope Scope, byte[]? Before, byte[] After, IReadOnlyList<BindingChange> Changes)
 {
@@ -189,12 +192,44 @@ public sealed class Workspace
     public IReadOnlyDictionary<Guid, int> DeviceUse() =>
         AllBindings().SelectMany(d => d.Values).Where(b => b.UsesDevice).GroupBy(b => b.Device).ToDictionary(g => g.Key, g => g.Count());
 
-    /// <summary>Move every binding, in main, groups and cars, from one device to another.</summary>
+    /// <summary>
+    /// Bindings that would share an input with another control if they moved to the other device.
+    /// Every car's combination of main, group and own bindings is checked.
+    /// </summary>
+    public IReadOnlyList<MoveClash> FindMoveClashes(Guid from, Guid to)
+    {
+        var clashes = new Dictionary<(Scope, string), HashSet<string>>();
+        // Cars without own or group bindings look exactly like main.
+        var views = groups.Select(g => Scope.Group(g.Name)).Prepend(Scope.Main)
+            .Concat(Cars.Where(c => !Unreadable.ContainsKey(c)).Select(Scope.Car).Where(s => OverrideCount(s) > 0 || GroupOf(s.Name)?.Bindings.Count > 0));
+        foreach (var view in views)
+        {
+            var all = Names.Select(n => (Name: n, Binding: Get(view, n))).Where(x => x.Binding.UsesDevice).ToList();
+            var taken = all.Where(x => x.Binding.Device == to).ToList();
+            foreach (var (name, b) in all.Where(x => x.Binding.Device == from))
+                foreach (var other in taken.Where(t => t.Binding.SameAs(b with { Device = to }) && Controls.Context(t.Name) == Controls.Context(name)))
+                {
+                    // Charge it to where the binding is defined, which is what would move.
+                    var owner = IsOverridden(view, name) ? view : GroupSource(view, name) is { } g ? Scope.Group(g.Name) : Scope.Main;
+                    if (!clashes.TryGetValue((owner, name), out var others)) clashes[(owner, name)] = others = [];
+                    others.Add(other.Name);
+                }
+        }
+        return [.. clashes.Select(c => new MoveClash(c.Key.Item1, c.Key.Item2, Get(c.Key.Item1, c.Key.Item2), [.. c.Value]))];
+    }
+
+    /// <summary>
+    /// Move bindings in main, groups and cars from one device to another, and return how many moved.
+    /// Those in <see cref="FindMoveClashes"/> stay on the old device, so a move never makes one button do two things.
+    /// </summary>
     public int ReplaceDevice(Guid from, Guid to, Guid product)
     {
+        var stay = FindMoveClashes(from, to).Select(c => (c.Scope, c.Control)).ToHashSet();
         int count = 0;
-        foreach (var d in AllBindings())
-            foreach (var n in d.Keys.Where(n => d[n].UsesDevice && d[n].Device == from).ToList())
+        var all = groups.Select(g => (Scope: Scope.Group(g.Name), g.Bindings)).Prepend((Scope.Main, current))
+            .Concat(overrides.Select(o => (Scope.Car(o.Key), o.Value)));
+        foreach (var (scope, d) in all)
+            foreach (var n in d.Keys.Where(n => d[n].UsesDevice && d[n].Device == from && !stay.Contains((scope, n))).ToList())
             {
                 d[n] = d[n] with { Device = to, Product = product };
                 count++;

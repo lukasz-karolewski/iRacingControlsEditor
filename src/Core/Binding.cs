@@ -41,12 +41,14 @@ public sealed record Binding
         if (Raw is not null) return "Unrecognised (kept as is)";
         return Type switch
         {
-            BindingType.Axis => $"Axis {Axis} {(Direction == 1 ? "+" : "−")}  ·  {deviceName(Device)}",
-            BindingType.Button => $"{ButtonText()}  ·  {deviceName(Device)}",
+            BindingType.Axis or BindingType.Button => $"{InputText}  ·  {deviceName(Device)}",
             BindingType.Keyboard => Keys.Describe(Key, Modifiers),
             _ => "",
         };
     }
+
+    /// <summary>The axis or buttons, without the device.</summary>
+    public string InputText => Type == BindingType.Axis ? $"Axis {Axis} {(Direction == 1 ? "+" : "−")}" : ButtonText();
 
     string ButtonText()
     {

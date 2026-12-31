@@ -254,7 +254,7 @@ public sealed partial class MainPage : Page
         {
             panel.Children.Add(from);
             panel.Children.Add(to);
-            panel.Children.Add(new TextBlock { Text = "This applies to the main bindings, every group and every car. Button numbers stay the same.", TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = "This applies to the main bindings, every group and every car. Button numbers stay the same. Bindings that would clash are not moved.", TextWrapping = TextWrapping.Wrap });
         }
         var dialog = new ContentDialog
         {
@@ -267,10 +267,30 @@ public sealed partial class MainPage : Page
         if (await ShowAsync(dialog) == ContentDialogResult.Primary)
         {
             var target = all[to.SelectedIndex];
-            int n = workspace.ReplaceDevice(use.Keys.ElementAt(from.SelectedIndex), target.Instance, target.Product);
-            Say(InfoBarSeverity.Informational, $"Moved {n} binding{(n == 1 ? "" : "s")}", "Review and save to keep the change.");
+            await MoveBindingsAsync(use.Keys.ElementAt(from.SelectedIndex), target.Instance, target.Product);
         }
         RefreshAll();
+    }
+
+    async Task MoveBindingsAsync(Guid from, Guid to, Guid product)
+    {
+        var clashes = workspace!.FindMoveClashes(from, to);
+        if (clashes.Count > 0)
+        {
+            var list = string.Join("\n", clashes.Select(c =>
+                $"{(c.Scope == Scope.Main ? "" : $"{c.Scope.Name}: ")}{Controls.Label(c.Control)}  ·  {c.Binding.InputText}  ·  used by {string.Join(", ", c.Others.Select(Controls.Label))}"));
+            var dialog = new ContentDialog
+            {
+                Title = $"{clashes.Count} binding{(clashes.Count == 1 ? "" : "s")} would clash",
+                Content = new ScrollViewer { Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text =
+                    $"These inputs already do something else on {DeviceName(to)}, so these bindings will stay on the old device:\n\n{list}" } },
+                PrimaryButtonText = "Move the others", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
+            };
+            if (await ShowAsync(dialog) != ContentDialogResult.Primary) return;
+        }
+        int n = workspace.ReplaceDevice(from, to, product);
+        Say(InfoBarSeverity.Informational, $"Moved {n} binding{(n == 1 ? "" : "s")}", "Review and save to keep the change."
+            + (clashes.Count == 0 ? "" : $" {clashes.Count} stayed on {DeviceName(from)}; bind or clear them yourself."));
     }
 
     /// <summary>Product GUID of an unplugged device, from a binding that recorded it.</summary>
