@@ -274,6 +274,51 @@ public sealed class CoreTests : IDisposable
     }
 
     [Fact]
+    public void CarProfilesUseRealNames()
+    {
+        Car("formulavee"); Car("bmwm4gt3"); File.WriteAllText(Ini, IniText, Encoding.Latin1);
+        WriteProfile("bmwm4gt3", Build(8, All)); // named after the folder, as from iRacing or an earlier version
+        var w = Open();
+        Assert.NotNull(w.NameProblem("formula vee"));
+        foreach (var c in new[] { "formulavee", "bmwm4gt3" }) w.Set(Scope.Car(c), "Gear1", Binding.ForKey('V', 0));
+        Save(w);
+        Assert.Equal('V', Read(ProfilePath("Formula Vee"))["Gear1"].Key);
+        Assert.Equal('V', Read(ProfilePath("bmwm4gt3"))["Gear1"].Key);
+        Assert.Equal(["Baseline", "bmwm4gt3", "Formula Vee"], Directory.GetDirectories(Path.Combine(dir, "profiles", "controls")).Select(d => Path.GetFileName(d)!).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal("Formula Vee", AppIni.Read(File.ReadAllBytes(Ini))["formulavee"]);
+        w = new(dir);
+        Assert.Empty(w.Plan());
+        Assert.True(w.IsOverridden(Scope.Car("formulavee"), "Gear1"));
+        File.WriteAllText(ProfilePath("Formula Vee"), "broken");
+        w = new(dir);
+        Assert.NotNull(w.Unreadable(Scope.Car("formulavee")));
+        Assert.Empty(w.Plan());
+    }
+
+    [Fact]
+    public void CatalogProfileNamesAreValidAndUnique()
+    {
+        using var s = typeof(CarCatalog).Assembly.GetManifestResourceStream("cars.json")!;
+        var names = System.Text.Json.JsonDocument.Parse(s).RootElement.EnumerateObject().Select(c => CarCatalog.ProfileName(c.Name)).ToList();
+        Assert.All(names, n => Assert.Matches("^[^<>|/\"\\\\:*?+;=\\[\\]]+$", n));
+        Assert.Equal(names.Count, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Contains("Lamborghini Hurac\u00e1n GT3 EVO", names);
+    }
+
+    [Fact]
+    public void AccentedNamesAreStoredAsUtf8()
+    {
+        Car("lamborghinievogt3"); File.WriteAllText(Ini, IniText, Encoding.Latin1); // IniText has a lone Latin-1 byte
+        var w = Open(); w.Set(Scope.Car("lamborghinievogt3"), "Gear1", Binding.ForKey('V', 0));
+        Save(w);
+        var bytes = File.ReadAllBytes(Ini);
+        Assert.True(bytes.AsSpan().IndexOf(Encoding.UTF8.GetBytes("lamborghinievogt3=Lamborghini Hurac\u00e1n GT3 EVO\r\n")) > 0);
+        Assert.Contains("caf\u00e9", Encoding.Latin1.GetString(bytes));
+        Assert.True(File.Exists(ProfilePath("Lamborghini Hurac\u00e1n GT3 EVO")));
+        Assert.Empty(new Workspace(dir).Plan());
+    }
+
+    [Fact]
     public void ExplainsMissingProfiles() => Assert.Contains("Season 3", Assert.Throws<ControlsFileException>(() => new Workspace(dir)).Message);
 
     [Fact]

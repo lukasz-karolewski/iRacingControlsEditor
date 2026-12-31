@@ -104,7 +104,7 @@ public sealed partial class MainPage : Page
         Subheading.Text = scope.Kind switch
         {
             ScopeKind.Main => $"iRacing profile: {Workspace.MainProfile}. Groups and cars follow these bindings, except where they have their own.",
-            _ when workspace.Unreadable.TryGetValue(scope.Name, out var why) => $"This profile could not be read and will not be changed: {why}",
+            _ when workspace.Unreadable(scope) is { } why => $"This profile could not be read and will not be changed: {why}",
             ScopeKind.Group => (workspace.ProfileFor(scope) == Workspace.MainProfile ? "Bind something here to make an iRacing profile for this group."
                 : $"iRacing profile: {scope.Name}. iRacing loads it for this group's cars.") + " Everything else follows the main bindings.",
             _ when workspace.OwnChoice(scope.Name) is { } own => $"In iRacing you chose the profile {own} for this car, so these bindings are not used.",
@@ -116,7 +116,7 @@ public sealed partial class MainPage : Page
         var names = new[] { "No group" }.Concat(workspace.Groups.Select(g => g.Name)).ToList();
         GroupBox.ItemsSource = names;
         GroupBox.SelectedIndex = group is null ? 0 : names.IndexOf(group.Name, 1);
-        GroupBox.IsEnabled = scope.Kind == ScopeKind.Car && !workspace.Unreadable.ContainsKey(scope.Name);
+        GroupBox.IsEnabled = scope.Kind == ScopeKind.Car && workspace.Unreadable(scope) is null;
         loading = false;
     }
 

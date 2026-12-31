@@ -13,7 +13,8 @@ Older iRacing versions used `controls.cfg` and `setups\<car>\controls.cfg`, whic
   `Documents\iRacing\controls-editor-groups.json`. Common ones (GT3, GT4, Trucks…) are there from the start.
   "Visor tear-offs (no wipers)" holds the cars without a windshield, so one button can work the wipers or the tear-off,
   whichever the car has. iRacing gives every car without a windshield tear-offs; cars that are unclear were left out.
-- **A car** with bindings of its own gets a profile named after its iRacing folder.
+- **A car** with bindings of its own gets a profile with the car's name, such as "Formula Vee". If iRacing
+  already has a profile named after the car's folder, that one is used.
 - Profiles are full copies. Only differences are treated as custom; the rest follows the group, then the main bindings,
   when you save. Other profiles made in iRacing are left alone; add a group with the same name to edit one here.
 - **Bind…** listens for a key, button, hat or axis. If something else already uses that input, you can

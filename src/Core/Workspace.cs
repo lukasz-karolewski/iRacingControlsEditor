@@ -42,8 +42,9 @@ public sealed class Workspace
     public IReadOnlyList<string> Cars { get; }
     public IReadOnlyList<string> Names => main.Names;
     public IReadOnlyList<CarGroup> Groups => groups;
-    /// <summary>Profiles that could not be read, by name. They are never written.</summary>
-    public IReadOnlyDictionary<string, string> Unreadable { get; }
+    readonly Dictionary<string, string> bad = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Each car's own profile name: the car's real name, or its folder name if iRacing has a profile called that.</summary>
+    readonly Dictionary<string, string> carProfiles = new(StringComparer.OrdinalIgnoreCase);
 
     public Workspace(string iRacingFolder)
     {
@@ -57,7 +58,6 @@ public sealed class Workspace
         var setups = Path.Combine(folder, "setups");
         Cars = Directory.Exists(setups)
             ? [.. Directory.GetDirectories(setups).Select(d => Path.GetFileName(d)!).Order(StringComparer.OrdinalIgnoreCase)] : [];
-        var bad = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in Directory.GetDirectories(Path.Combine(folder, ProfileFolder)).Select(d => Path.GetFileName(d)!)
             .Where(n => !n.Equals(MainProfile, StringComparison.OrdinalIgnoreCase) && File.Exists(ProfilePath(n))))
         {
@@ -72,12 +72,18 @@ public sealed class Workspace
         // Until groups are first changed and saved, start with the usual ones. They hold no bindings, so nothing needs writing.
         groups = File.Exists(GroupPath) ? GroupStore.Read(groupBytes = File.ReadAllBytes(GroupPath)) : [.. GroupStore.Suggest(Cars)];
         foreach (var g in groups) ReadProfile(g);
+        foreach (var car in Cars)
+        {
+            var name = CarCatalog.ProfileName(car);
+            bool Exists(string n) => profiles.ContainsKey(n) || bad.ContainsKey(n);
+            bool taken = groups.Any(g => g.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) || carProfiles.ContainsValue(name);
+            carProfiles[car] = taken || !Exists(name) && Exists(car) ? car : name;
+        }
         groupsAsLoaded = GroupStore.Write(groups);
-        managed.UnionWith(groups.Select(g => g.Name).Concat(Cars));
+        managed.UnionWith(groups.Select(g => g.Name).Concat(carProfiles.Values));
         var ini = Path.Combine(folder, AppIni.FileName);
         if (File.Exists(ini)) defaults = AppIni.Read(iniBytes = File.ReadAllBytes(ini));
-        foreach (var car in Cars.Where(profiles.ContainsKey)) overrides[car] = Differences(car, n => Inherited(Scope.Car(car), n));
-        Unreadable = bad;
+        foreach (var car in Cars.Where(c => profiles.ContainsKey(carProfiles[c]))) overrides[car] = Differences(carProfiles[car], n => Inherited(Scope.Car(car), n));
     }
 
     /// <summary>iRacing's name for the profile it uses unless told otherwise.</summary>
@@ -104,6 +110,12 @@ public sealed class Workspace
         foreach (var (n, b) in Differences(g.Name, n => current[n])) g.Bindings[n] = b;
     }
 
+    /// <summary>The name of the scope's own profile, whether or not it exists yet.</summary>
+    string OwnProfile(Scope s) => s.Kind switch { ScopeKind.Main => MainProfile, ScopeKind.Car => carProfiles[s.Name], _ => s.Name };
+
+    /// <summary>Why the scope's own profile could not be read, or null. Such a profile is never written.</summary>
+    public string? Unreadable(Scope s) => bad.GetValueOrDefault(OwnProfile(s));
+
     /// <summary>
     /// The iRacing profile that holds what this scope uses: its own, else its group's, else Baseline.
     /// </summary>
@@ -111,7 +123,7 @@ public sealed class Workspace
     {
         ScopeKind.Main => MainProfile,
         ScopeKind.Group => profiles.ContainsKey(s.Name) || Group(s.Name).Bindings.Count > 0 ? s.Name : MainProfile,
-        _ => profiles.ContainsKey(s.Name) || OverrideCount(s) > 0 ? s.Name : GroupOf(s.Name) is { } g ? ProfileFor(Scope.Group(g.Name)) : MainProfile,
+        _ => profiles.ContainsKey(OwnProfile(s)) || OverrideCount(s) > 0 ? OwnProfile(s) : GroupOf(s.Name) is { } g ? ProfileFor(Scope.Group(g.Name)) : MainProfile,
     };
 
     public CarGroup? GroupOf(string car) => groups.FirstOrDefault(g => g.Cars.Contains(car));
@@ -134,7 +146,7 @@ public sealed class Workspace
 
     /// <summary>False when the profile predates this control or could not be read.</summary>
     public bool CanEdit(Scope s, string name) =>
-        s.Kind == ScopeKind.Main || !Unreadable.ContainsKey(s.Name) && (!profiles.TryGetValue(s.Name, out var f) || f.Has(name));
+        s.Kind == ScopeKind.Main || Unreadable(s) is null && (!profiles.TryGetValue(OwnProfile(s), out var f) || f.Has(name));
 
     /// <summary>A profile picked for this car in iRacing that is not one of ours. It is left alone.</summary>
     public string? OwnChoice(string car) =>
@@ -145,7 +157,7 @@ public sealed class Workspace
     {
         var changes = new Dictionary<string, string?>();
         if (iniBytes is null) return changes;
-        foreach (var car in Cars.Where(c => !Unreadable.ContainsKey(c) && OwnChoice(c) is null))
+        foreach (var car in Cars.Where(c => Unreadable(Scope.Car(c)) is null && OwnChoice(c) is null))
         {
             var want = ProfileFor(Scope.Car(car)) is var p && p != MainProfile ? p : null;
             if (!string.Equals(want, defaults.GetValueOrDefault(car), StringComparison.OrdinalIgnoreCase)) changes[car] = want;
@@ -210,14 +222,14 @@ public sealed class Workspace
     /// <summary>Why a group cannot have this name, or null if it can.</summary>
     public string? NameProblem(string name, CarGroup? self = null) =>
         string.IsNullOrWhiteSpace(name) ? "Enter a name."
-        : !IsProfileName(name.Trim()) ? "iRacing profile names cannot contain < > | / \" \\ : * ? + ; = [ ] or accented letters, or end with a dot."
-        : name.Trim().Equals(MainProfile, StringComparison.OrdinalIgnoreCase) || Cars.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase) ? "That name is reserved for iRacing or a car."
+        : !IsProfileName(name.Trim()) ? "iRacing profile names cannot contain < > | / \" \\ : * ? + ; = [ ] or end with a dot."
+        : name.Trim().Equals(MainProfile, StringComparison.OrdinalIgnoreCase) || Cars.Concat(carProfiles.Values).Contains(name.Trim(), StringComparer.OrdinalIgnoreCase) ? "That name is reserved for iRacing or a car."
         : groups.Any(g => g != self && g.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)) ? "Another group has this name."
-        : self is not null && !self.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase) && (profiles.ContainsKey(name.Trim()) || Unreadable.ContainsKey(name.Trim()))
+        : self is not null && !self.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase) && (profiles.ContainsKey(name.Trim()) || bad.ContainsKey(name.Trim()))
             ? "iRacing already has a profile with this name." : null;
 
     /// <summary>A group's name becomes a folder and an entry in iRacing's app.ini.</summary>
-    internal static bool IsProfileName(string name) => name.IndexOfAny([.. "<>|/\"\\:*?+;=[]"]) < 0 && name.All(c => c is >= ' ' and <= '~') && !name.EndsWith('.');
+    internal static bool IsProfileName(string name) => name.IndexOfAny([.. "<>|/\"\\:*?+;=[]"]) < 0 && !name.Any(char.IsControl) && !name.EndsWith('.');
 
     public CarGroup AddGroup(string name, IEnumerable<string> cars)
     {
@@ -293,7 +305,7 @@ public sealed class Workspace
         var clashes = new Dictionary<(Scope, string), HashSet<string>>();
         // Cars without own or group bindings look exactly like main.
         var views = groups.Select(g => Scope.Group(g.Name)).Prepend(Scope.Main)
-            .Concat(Cars.Where(c => !Unreadable.ContainsKey(c)).Select(Scope.Car).Where(s => OverrideCount(s) > 0 || GroupOf(s.Name)?.Bindings.Count > 0));
+            .Concat(Cars.Where(c => Unreadable(Scope.Car(c)) is null).Select(Scope.Car).Where(s => OverrideCount(s) > 0 || GroupOf(s.Name)?.Bindings.Count > 0));
         foreach (var view in views)
         {
             var all = Names.Select(n => (Name: n, Binding: Get(view, n))).Where(x => x.Binding.UsesDevice).ToList();
@@ -352,16 +364,17 @@ public sealed class Workspace
         var after = GroupStore.Write(groups);
         if (!after.AsSpan().SequenceEqual(groupsAsLoaded)) plan.Add(new(folder, GroupStore.FileName, Scope.Main, groupBytes, after, []));
         var calibration = Path.Combine(folder, CalibrationFile(MainProfile));
-        foreach (var s in groups.Select(g => Scope.Group(g.Name)).Concat(Cars.Select(Scope.Car)).Where(s => !Unreadable.ContainsKey(s.Name)))
+        foreach (var s in groups.Select(g => Scope.Group(g.Name)).Concat(Cars.Select(Scope.Car)).Where(s => Unreadable(s) is null))
         {
-            if (profiles.TryGetValue(s.Name, out var f))
-                Add(ProfileFile(s.Name), s, profileBytes[s.Name], new(profileBytes[s.Name]), f.Names.Where(main.Has));
+            var name = OwnProfile(s);
+            if (profiles.TryGetValue(name, out var f))
+                Add(ProfileFile(name), s, profileBytes[name], new(profileBytes[name]), f.Names.Where(main.Has));
             else if (OverrideCount(s) > 0)
             {
                 // Even if it matches main: the profile is what records that this car differs from its group.
-                Add(ProfileFile(s.Name), s, null, new(newMain.ToBytes()), Names, always: true);
-                if (File.Exists(calibration) && !File.Exists(Path.Combine(folder, CalibrationFile(s.Name))))
-                    plan.Add(new(folder, CalibrationFile(s.Name), s, null, File.ReadAllBytes(calibration), []));
+                Add(ProfileFile(name), s, null, new(newMain.ToBytes()), Names, always: true);
+                if (File.Exists(calibration) && !File.Exists(Path.Combine(folder, CalibrationFile(name))))
+                    plan.Add(new(folder, CalibrationFile(name), s, null, File.ReadAllBytes(calibration), []));
             }
         }
         if (DefaultChanges() is { Count: > 0 } set)

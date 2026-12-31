@@ -18,7 +18,7 @@ public static class AppIni
         var lines = Lines(ini);
         var (start, end) = Find(lines);
         for (int i = start; i < end; i++)
-            if (Split(lines[i]) is var (key, value) && !key.Equals("Global", StringComparison.OrdinalIgnoreCase)) found[key] = value;
+            if (Split(lines[i]) is var (key, value) && !key.Equals("Global", StringComparison.OrdinalIgnoreCase)) found[Decode(key)] = Decode(value);
         return found;
     }
 
@@ -35,10 +35,11 @@ public static class AppIni
             lines.Add(Section + eol);
             start = end = lines.Count;
         }
-        var left = new Dictionary<string, string?>(cars, StringComparer.OrdinalIgnoreCase);
+        var left = cars.ToDictionary(c => Encode(c.Key), c => c.Value is null ? null : Encode(c.Value), StringComparer.OrdinalIgnoreCase);
+        var all = left.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
         for (int i = end - 1; i >= start; i--)
         {
-            if (Split(lines[i]) is not var (key, _) || !cars.Keys.Contains(key, StringComparer.OrdinalIgnoreCase)) continue;
+            if (Split(lines[i]) is not var (key, _) || !all.Contains(key)) continue;
             if (left.Remove(key, out var profile) && profile is not null) lines[i] = $"{key}={profile}{eol}";
             else { lines.RemoveAt(i); end--; } // removed, or a repeated line
         }
@@ -47,6 +48,10 @@ public static class AppIni
         lines.InsertRange(end, left.Where(c => c.Value is not null).OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase).Select(c => $"{c.Key}={c.Value}{eol}"));
         return Encoding.Latin1.GetBytes(string.Concat(lines));
     }
+
+    // iRacing sets its locale to UTF-8. The text here is Latin-1 so that all other bytes survive unchanged.
+    static string Encode(string s) => Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(s));
+    static string Decode(string s) => Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(s));
 
     /// <summary>Lines with their endings. Latin-1 maps every byte to itself.</summary>
     static List<string> Lines(byte[] ini)

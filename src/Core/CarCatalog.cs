@@ -18,6 +18,14 @@ public static class CarCatalog
     /// <summary>The car's name, or its folder name if it is newer than the catalog.</summary>
     public static string Name(string folder) => Cars.TryGetValue(folder, out var c) ? c.Name : folder;
 
+    /// <summary>The car's name in a form iRacing can use for a profile, which cannot contain some symbols.</summary>
+    public static string ProfileName(string folder)
+    {
+        var plain = string.Concat(Name(folder).Normalize()
+            .Select(c => Workspace.IsProfileName(c + "x") ? c : '-')).Trim().TrimEnd('.');
+        return plain == "" ? folder : plain;
+    }
+
     public static string? Group(string folder)
     {
         if (Cars.TryGetValue(folder, out var c)) return c.Group;

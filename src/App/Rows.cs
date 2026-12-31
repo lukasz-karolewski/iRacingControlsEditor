@@ -37,14 +37,14 @@ public sealed class ScopeRow(Scope scope) : Row
             case ScopeKind.Main: parts.Add("Main bindings"); break;
             case ScopeKind.Group:
                 int cars = w.Groups.First(g => g.Name == scope.Name).Cars.Count;
-                parts.AddRange([$"{cars} car{(cars == 1 ? "" : "s")}", w.Unreadable.ContainsKey(scope.Name) ? "Profile could not be read" : custom]);
+                parts.AddRange([$"{cars} car{(cars == 1 ? "" : "s")}", w.Unreadable(scope) is not null ? "Profile could not be read" : custom]);
                 break;
             default:
                 GroupName = w.GroupOf(scope.Name)?.Name ?? "";
-                parts.AddRange(w.Unreadable.ContainsKey(scope.Name) ? ["Profile could not be read"] : [GroupName, custom]);
+                parts.AddRange(w.Unreadable(scope) is not null ? ["Profile could not be read"] : [GroupName, custom]);
                 break;
         }
-        Customized = scope.Kind != ScopeKind.Car || n > 0 || w.Unreadable.ContainsKey(scope.Name);
+        Customized = scope.Kind != ScopeKind.Car || n > 0 || w.Unreadable(scope) is not null;
         Detail = string.Join("  ·  ", parts.Where(p => p != ""));
         Changed();
     }
