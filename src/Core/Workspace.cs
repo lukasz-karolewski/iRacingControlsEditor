@@ -9,6 +9,8 @@ public sealed record MoveClash(Scope Scope, string Control, Binding Binding, IRe
 public sealed record FileChange(string Root, string RelativePath, Scope Scope, byte[]? Before, byte[] After, IReadOnlyList<BindingChange> Changes)
 {
     public string Path => System.IO.Path.Combine(Root, RelativePath);
+    /// <summary>For app.ini: the profile each car should load, or null for none of its own.</summary>
+    public IReadOnlyDictionary<string, string?>? Defaults { get; init; }
     public bool IsGroupFile => RelativePath == GroupStore.FileName;
     /// <summary>The wheel calibration that goes with a new profile, copied from the main one.</summary>
     public bool IsCalibration => System.IO.Path.GetFileName(RelativePath) == JoyCalib.FileName;
@@ -32,6 +34,10 @@ public sealed class Workspace
     readonly List<CarGroup> groups = [];
     readonly byte[]? groupBytes;
     readonly byte[] groupsAsLoaded;
+    readonly byte[]? iniBytes;
+    readonly Dictionary<string, string> defaults = [];
+    /// <summary>Profiles whose cars this app assigns. Includes names as loaded, so renames and deletions carry over.</summary>
+    readonly HashSet<string> managed = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<string> Cars { get; }
     public IReadOnlyList<string> Names => main.Names;
@@ -67,6 +73,9 @@ public sealed class Workspace
         groups = File.Exists(GroupPath) ? GroupStore.Read(groupBytes = File.ReadAllBytes(GroupPath)) : [.. GroupStore.Suggest(Cars)];
         foreach (var g in groups) ReadProfile(g);
         groupsAsLoaded = GroupStore.Write(groups);
+        managed.UnionWith(groups.Select(g => g.Name).Concat(Cars));
+        var ini = Path.Combine(folder, AppIni.FileName);
+        if (File.Exists(ini)) defaults = AppIni.Read(iniBytes = File.ReadAllBytes(ini));
         foreach (var car in Cars.Where(profiles.ContainsKey)) overrides[car] = Differences(car, n => Inherited(Scope.Car(car), n));
         Unreadable = bad;
     }
@@ -127,6 +136,23 @@ public sealed class Workspace
     public bool CanEdit(Scope s, string name) =>
         s.Kind == ScopeKind.Main || !Unreadable.ContainsKey(s.Name) && (!profiles.TryGetValue(s.Name, out var f) || f.Has(name));
 
+    /// <summary>A profile picked for this car in iRacing that is not one of ours. It is left alone.</summary>
+    public string? OwnChoice(string car) =>
+        defaults.TryGetValue(car, out var p) && !managed.Contains(p) && groups.All(g => !g.Name.Equals(p, StringComparison.OrdinalIgnoreCase)) ? p : null;
+
+    /// <summary>Changes needed so that iRacing loads the right profile for every car.</summary>
+    Dictionary<string, string?> DefaultChanges()
+    {
+        var changes = new Dictionary<string, string?>();
+        if (iniBytes is null) return changes;
+        foreach (var car in Cars.Where(c => !Unreadable.ContainsKey(c) && OwnChoice(c) is null))
+        {
+            var want = ProfileFor(Scope.Car(car)) is var p && p != MainProfile ? p : null;
+            if (!string.Equals(want, defaults.GetValueOrDefault(car), StringComparison.OrdinalIgnoreCase)) changes[car] = want;
+        }
+        return changes;
+    }
+
     public bool Allows(string name, BindingType type) => main.Allows(name, type);
 
     public Binding Get(Scope s, string name) => Own(s)?.GetValueOrDefault(name) ?? Inherited(s, name);
@@ -184,14 +210,14 @@ public sealed class Workspace
     /// <summary>Why a group cannot have this name, or null if it can.</summary>
     public string? NameProblem(string name, CarGroup? self = null) =>
         string.IsNullOrWhiteSpace(name) ? "Enter a name."
-        : !IsProfileName(name.Trim()) ? "iRacing profile names cannot contain < > | / \" \\ : * ? + ; = [ ] or end with a dot."
+        : !IsProfileName(name.Trim()) ? "iRacing profile names cannot contain < > | / \" \\ : * ? + ; = [ ] or accented letters, or end with a dot."
         : name.Trim().Equals(MainProfile, StringComparison.OrdinalIgnoreCase) || Cars.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase) ? "That name is reserved for iRacing or a car."
         : groups.Any(g => g != self && g.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)) ? "Another group has this name."
         : self is not null && !self.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase) && (profiles.ContainsKey(name.Trim()) || Unreadable.ContainsKey(name.Trim()))
             ? "iRacing already has a profile with this name." : null;
 
     /// <summary>A group's name becomes a folder and an entry in iRacing's app.ini.</summary>
-    internal static bool IsProfileName(string name) => name.IndexOfAny([.. "<>|/\"\\:*?+;=[]"]) < 0 && !name.Any(char.IsControl) && !name.EndsWith('.');
+    internal static bool IsProfileName(string name) => name.IndexOfAny([.. "<>|/\"\\:*?+;=[]"]) < 0 && name.All(c => c is >= ' ' and <= '~') && !name.EndsWith('.');
 
     public CarGroup AddGroup(string name, IEnumerable<string> cars)
     {
@@ -338,12 +364,17 @@ public sealed class Workspace
                     plan.Add(new(folder, CalibrationFile(s.Name), s, null, File.ReadAllBytes(calibration), []));
             }
         }
+        if (DefaultChanges() is { Count: > 0 } set)
+            plan.Add(new(folder, AppIni.FileName, Scope.Main, iniBytes, AppIni.Set(iniBytes!, set), []) { Defaults = set });
         return plan;
     }
 
     /// <summary>Back up and write. Refuses if a file changed on disk since it was loaded.</summary>
     public static void Commit(IReadOnlyList<FileChange> plan, string backupFolder)
     {
+        // iRacing rewrites app.ini after every session, so change the cars' lines in the file as it is now.
+        plan = [.. plan.Select(c => c.Defaults is null || !File.Exists(c.Path) ? c
+            : File.ReadAllBytes(c.Path) is var now ? c with { Before = now, After = AppIni.Set(now, c.Defaults) } : c)];
         foreach (var c in plan)
         {
             bool unchanged = c.Before is null ? !File.Exists(c.Path) : File.Exists(c.Path) && File.ReadAllBytes(c.Path).AsSpan().SequenceEqual(c.Before);

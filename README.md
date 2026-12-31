@@ -7,8 +7,9 @@ Older iRacing versions used `controls.cfg` and `setups\<car>\controls.cfg`, whic
 
 - **All cars** edits the `Baseline` profile.
 - **A group** holds bindings shared by several cars, such as GT3, and becomes a profile with the group's name once it
-  has a binding of its own. Select that profile in iRacing's options when you drive one of its cars; this app does not
-  switch profiles. A car is in at most one group. Which cars are in a group is stored in
+  has a binding of its own. Saving also makes it the
+  default profile of the group's cars in iRacing (`[ControlProfiles]` in `app.ini`), so iRacing loads it by itself. A
+  different profile you chose for a car in iRacing, including `Baseline`, is left alone. A car is in at most one group. Which cars are in a group is stored in
   `Documents\iRacing\controls-editor-groups.json`. Common ones (GT3, GT4, Trucks…) are there from the start.
   "Visor tear-offs (no wipers)" holds the cars without a windshield, so one button can work the wipers or the tear-off,
   whichever the car has. iRacing gives every car without a windshield tear-offs; cars that are unclear were left out.

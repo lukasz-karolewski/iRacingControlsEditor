@@ -106,8 +106,9 @@ public sealed partial class MainPage : Page
             ScopeKind.Main => $"iRacing profile: {Workspace.MainProfile}. Groups and cars follow these bindings, except where they have their own.",
             _ when workspace.Unreadable.TryGetValue(scope.Name, out var why) => $"This profile could not be read and will not be changed: {why}",
             ScopeKind.Group => (workspace.ProfileFor(scope) == Workspace.MainProfile ? "Bind something here to make an iRacing profile for this group."
-                : $"iRacing profile: {scope.Name}. Select it in iRacing's options when you drive one of these cars.") + " Everything else follows the main bindings.",
-            _ => $"iRacing profile to select: {workspace.ProfileFor(scope)}. Changes here make a profile for this car only. Everything else follows {(group is null ? "" : $"the group {group.Name}, then ")}the main bindings.",
+                : $"iRacing profile: {scope.Name}. iRacing loads it for this group's cars.") + " Everything else follows the main bindings.",
+            _ when workspace.OwnChoice(scope.Name) is { } own => $"In iRacing you chose the profile {own} for this car, so these bindings are not used.",
+            _ => $"iRacing profile: {workspace.ProfileFor(scope)}. Changes here make a profile for this car only. Everything else follows {(group is null ? "" : $"the group {group.Name}, then ")}the main bindings.",
         };
         GroupTools.Visibility = scope.Kind == ScopeKind.Group ? Visibility.Visible : Visibility.Collapsed;
         GroupBox.Visibility = scope.Kind == ScopeKind.Car && workspace.Groups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -356,10 +357,13 @@ public sealed partial class MainPage : Page
     {
         var plan = workspace!.Plan();
         // Cars in a group usually get the same changes, so list those cars together.
-        var text = string.Join("\n\n", plan.Where(f => !f.IsCalibration).GroupBy(f => (New: f.Before is null, Changes: f.IsGroupFile ? "Your groups and which cars are in them"
+        var text = string.Join("\n\n", plan.Where(f => !f.IsCalibration && f.Defaults is null).GroupBy(f => (New: f.Before is null, Changes: f.IsGroupFile ? "Your groups and which cars are in them"
                 : f.Changes.Count == 0 ? "    Same as the main bindings, not its group's" : string.Join("\n", f.Changes.Select(c => $"    {Controls.Label(c.Control)}:  {Text(c.Old)}  →  {Text(c.New)}"))))
             .Select(g => g.First().IsGroupFile ? g.Key.Changes
                 : $"{(g.Count() > 1 ? $"{g.Count()} profiles: " : "")}{string.Join(", ", g.Select(f => f.Scope == Scope.Main ? $"All cars ({Workspace.MainProfile})" : ScopeRow.TitleOf(f.Scope)))}{(g.Key.New ? " (new profile)" : "")}\n{g.Key.Changes}"));
+        if (plan.FirstOrDefault(f => f.Defaults is not null)?.Defaults is { } defaults)
+            text += (text == "" ? "" : "\n\n") + string.Join("\n\n", defaults.GroupBy(d => d.Value ?? Workspace.MainProfile, d => CarCatalog.Name(d.Key)).Select(g =>
+                $"iRacing will load {g.Key} for {g.Count()} car{(g.Count() == 1 ? "" : "s")}\n    {string.Join(", ", g)}"));
         string Text(Binding b) => b == Binding.None ? "not assigned" : b.Describe(DeviceName);
         var dialog = new ContentDialog
         {

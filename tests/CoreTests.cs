@@ -236,6 +236,43 @@ public sealed class CoreTests : IDisposable
         Assert.Null(w.NameProblem("Visor tear-offs (no wipers)"));
     }
 
+    string Ini => Path.Combine(dir, "app.ini");
+    const string IniText = "[A]\r\nx=1 ; caf\u00e9\r\n\r\n[ControlProfiles]\r\nGlobal=Baseline\r\nc=Other\r\nd=Baseline\r\n\r\n[B]\r\ny=2\r\n";
+
+    [Fact]
+    public void CarsGetTheirProfileAsDefault()
+    {
+        foreach (var c in new[] { "a", "b b", "c", "d", "e", "plain" }) Car(c);
+        File.WriteAllText(Ini, IniText, Encoding.Latin1);
+        var w = Open(); var g = w.AddGroup("G (x)", ["a", "b b", "c", "d"]);
+        w.Set(Scope.Group("G (x)"), "Gear1", Binding.ForKey('G', 0));
+        w.Set(Scope.Car("e"), "Gear1", Binding.ForKey('E', 0));
+        Assert.Equal(["Other", "Baseline", null], new[] { "c", "d", "a" }.Select(w.OwnChoice));
+        var plan = w.Plan();
+        File.WriteAllText(Ini, IniText.Replace("y=2", "y=3"), Encoding.Latin1); // iRacing ran in between
+        Workspace.Commit(plan, Path.Combine(dir, "backup"));
+        var expected = IniText.Replace("y=2", "y=3").Replace("d=Baseline\r\n", "d=Baseline\r\na=G (x)\r\nb b=G (x)\r\ne=e\r\n");
+        Assert.Equal(expected, File.ReadAllText(Ini, Encoding.Latin1));
+
+        w = new(dir);
+        Assert.Empty(w.Plan());
+        g = w.Groups.Single(); w.RenameGroup(g, "H"); w.MoveCar("a", null);
+        Save(w);
+        Assert.Equal(expected.Replace("a=G (x)\r\n", "").Replace("G (x)", "H"), File.ReadAllText(Ini, Encoding.Latin1));
+        w = new(dir); w.DeleteGroup(w.Groups.Single()); Save(w);
+        Assert.Equal(expected.Replace("a=G (x)\r\nb b=G (x)\r\n", ""), File.ReadAllText(Ini, Encoding.Latin1));
+        Assert.Empty(new Workspace(dir).Plan());
+    }
+
+    [Fact]
+    public void IniWithoutSectionGetsOne()
+    {
+        var set = new Dictionary<string, string?> { ["a"] = "G", ["b"] = null };
+        Assert.Equal("[A]\nx=1\n[ControlProfiles]\na=G\n", Encoding.Latin1.GetString(AppIni.Set("[A]\nx=1"u8.ToArray(), set)));
+        Assert.Equal("[ControlProfiles]\r\na=G\r\n", Encoding.Latin1.GetString(AppIni.Set([], set)));
+        Assert.Equal("[ControlProfiles]\nA=G\n", Encoding.Latin1.GetString(AppIni.Set("[ControlProfiles]\nb=X\nA=Y"u8.ToArray(), new Dictionary<string, string?> { ["A"] = "G", ["b"] = null })));
+    }
+
     [Fact]
     public void ExplainsMissingProfiles() => Assert.Contains("Season 3", Assert.Throws<ControlsFileException>(() => new Workspace(dir)).Message);
 
@@ -373,7 +410,7 @@ public sealed class CoreTests : IDisposable
             Assert.Equal(bytes, f.ToBytes());
         }
         var w = new Workspace(real);
-        Assert.All(w.Plan(), c => Assert.Null(c.Before)); // opening must not want to change existing files
+        Assert.All(w.Plan().Where(c => c.Defaults is null), c => Assert.Null(c.Before)); // opening must not want to change existing files
         Assert.DoesNotContain(w.Cars, c => CarCatalog.Name(c) == c);
     }
 }
