@@ -126,6 +126,32 @@ public sealed class CoreTests : IDisposable
     }
 
     [Fact]
+    public void InheritedConflictsFindClashesInGroupsAndCars()
+    {
+        Car("a"); Car("b"); Car("c"); var w = Open(); w.AddGroup("G", ["a", "b"]);
+        var b = Binding.ForButton(Wheel, Product, 3);
+        w.Set(Scope.Group("G"), "Gear2", b);
+        w.Set(Scope.Car("b"), "Throttle", Binding.ForKey('T', 0));  // customized, but only the group's clash
+        w.Set(Scope.Car("c"), "Gear2", b);
+        Assert.Empty(w.Conflicts(Scope.Main, "Gear1", b));
+        Assert.Equal([Scope.Group("G"), Scope.Car("c")], w.InheritedConflicts(Scope.Main, "Gear1", b).Select(x => x.Scope));
+        w.Set(Scope.Car("c"), "Gear1", Binding.ForKey('Q', 0));     // no longer inherits it
+        Assert.Equal([Scope.Group("G")], w.InheritedConflicts(Scope.Main, "Gear1", b).Select(x => x.Scope));
+    }
+
+    [Fact]
+    public void UsesMatchesButtonsCombinationsAndAxes()
+    {
+        var b3 = Binding.ForButton(Wheel, Product, 3);
+        Assert.True((b3 with { Buttons = 0b11000 }).Uses(b3));
+        Assert.False(Binding.ForButton(Wheel, Product, 30).Uses(b3));
+        Assert.False(Binding.ForButton(Old, Product, 3).Uses(b3));
+        Assert.True(Binding.ForAxis(Wheel, Product, 3, true).Uses(Binding.ForAxis(Wheel, default, 3, false)));
+        Assert.False(Binding.ForAxis(Wheel, Product, 3, true).Uses(b3));
+        Assert.False(Binding.None.Uses(b3));
+    }
+
+    [Fact]
     public void ReplaceDeviceMovesMainAndCars()
     {
         Car("a"); var w = Open();

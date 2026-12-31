@@ -18,10 +18,12 @@ public sealed partial class CaptureDialog : ContentDialog, IDisposable
     readonly InputDevices? inputs;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(15) };
     readonly TextBlock detected = new() { TextWrapping = TextWrapping.Wrap, FontSize = 20, Text = "Waiting for input…" };
-    readonly TextBlock note = new() { TextWrapping = TextWrapping.Wrap };
+    readonly InfoBar note = new() { IsClosable = false };
     readonly bool axis, button, keyboard;
 
     public Binding? Result { get; private set; }
+    /// <summary>Controls here that already use the chosen input. The primary button takes it from them.</summary>
+    public IReadOnlyList<string> Conflicts { get; private set; } = [];
 
     public CaptureDialog(Workspace workspace, Scope scope, BindingRow row, IntPtr window, Func<Guid, string> deviceName)
     {
@@ -42,7 +44,8 @@ public sealed partial class CaptureDialog : ContentDialog, IDisposable
         CloseButtonText = "Cancel";
         IsPrimaryButtonEnabled = false;
         var panel = new StackPanel { Spacing = 12, MinWidth = 400 };
-        panel.Children.Add(new TextBlock { Text = $"{char.ToUpper(ask[0])}{ask[1..]} Currently: {row.BindingText}", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = $"{char.ToUpper(ask[0])}{ask[1..]}"
+            + (row.Assigned ? $"\n{row.Label} now uses: {row.BindingText}" : ""), TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(detected);
         panel.Children.Add(note);
         if (problem != "") panel.Children.Add(new TextBlock { Text = problem, TextWrapping = TextWrapping.Wrap });
@@ -64,7 +67,7 @@ public sealed partial class CaptureDialog : ContentDialog, IDisposable
             or VirtualKey.LeftShift or VirtualKey.RightShift or VirtualKey.LeftControl or VirtualKey.RightControl or VirtualKey.LeftMenu or VirtualKey.RightMenu) return;
         if (Keys.FromVirtualKey((int)e.Key) is not { } code)
         {
-            note.Text = "iRacing's code for that key is not known yet. Bind it inside iRacing instead.";
+            Note(InfoBarSeverity.Error, "That key can't be used here", "Its iRacing code is not known yet. Bind it inside iRacing instead.");
             return;
         }
         static uint Mod(VirtualKey k, uint flag) => InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(CoreVirtualKeyStates.Down) ? flag : 0;
@@ -75,10 +78,22 @@ public sealed partial class CaptureDialog : ContentDialog, IDisposable
     {
         Result = b;
         detected.Text = b.Describe(deviceName);
-        var others = workspace.Conflicts(scope, row.Name, b);
-        note.Text = others.Count == 0 ? "" : "Already used by " + string.Join(", ", others.Select(Controls.Label)) + ".";
+        Conflicts = workspace.Conflicts(scope, row.Name, b);
+        var below = workspace.InheritedConflicts(scope, row.Name, b);
+        var elsewhere = string.Join("\n", below.Take(4).Select(x => $"{ScopeRow.TitleOf(x.Scope)} uses it for {Names(x.Others)}."))
+            + (below.Count > 4 ? $"\nSo do {below.Count - 4} more." : "");
+        if (Conflicts.Count > 0) Note(InfoBarSeverity.Warning, $"Already used by {Names(Conflicts)}", elsewhere);
+        else if (below.Count > 0) Note(InfoBarSeverity.Warning, "Already used in some cars", elsewhere);
+        else Note(InfoBarSeverity.Success, "Not used by anything else", "");
+        PrimaryButtonText = Conflicts.Count > 0 ? "Replace" : "Assign";
+        SecondaryButtonText = Conflicts.Count > 0 ? "Use for both" : "";
         IsPrimaryButtonEnabled = true;
     }
+
+    static string Names(IEnumerable<string> controls) => string.Join(", ", controls.Select(Controls.Label));
+
+    void Note(InfoBarSeverity severity, string title, string text) =>
+        (note.Severity, note.Title, note.Message, note.IsOpen) = (severity, title, text, true);
 
     public void Dispose()
     {

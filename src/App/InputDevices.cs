@@ -22,7 +22,7 @@ public sealed class InputDevices : IDisposable
 
     readonly List<Open> open = [];
     readonly IDirectInput8 input = DInput.DirectInput8Create();
-    readonly DateTime opened = DateTime.UtcNow;
+    DateTime opened = DateTime.UtcNow;
     DateTime lastHit;
     Guid lastDevice;
 
@@ -67,6 +67,13 @@ public sealed class InputDevices : IDisposable
             catch (SharpGenException) { numbers[i] = -1; }
         }
         return numbers;
+    }
+
+    /// <summary>Forget earlier readings, after a pause in polling.</summary>
+    public void Restart()
+    {
+        foreach (var d in open) (d.StartAxes, d.Settled) = (null, false);
+        opened = DateTime.UtcNow;
     }
 
     /// <summary>The input that was just pressed or moved, or null. Call repeatedly.</summary>

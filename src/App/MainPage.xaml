@@ -69,7 +69,8 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBox x:Name="Search" PlaceholderText="Find a control, key or button" AutomationProperties.Name="Find a control" TextChanged="Filter_Changed" />
+                <TextBox x:Name="Search" PlaceholderText="Find a control or key, or press a button on your wheel" AutomationProperties.Name="Find a control"
+                    TextChanged="Search_Changed" GotFocus="Search_GotFocus" LostFocus="Search_LostFocus" />
                 <ComboBox x:Name="CategoryBox" Grid.Column="1" MinWidth="170" AutomationProperties.Name="Category" SelectionChanged="Filter_Changed" />
                 <ComboBox x:Name="ShowBox" Grid.Column="2" MinWidth="170" AutomationProperties.Name="Show" SelectionChanged="Filter_Changed" />
                 <Button Grid.Column="3" Content="Devices…" Click="Devices_Click" />
@@ -115,6 +116,8 @@
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
+
+            <TextBlock x:Name="EmptyText" Grid.Row="3" Margin="4,16" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
 
             <Grid Grid.Row="4" ColumnSpacing="8">
                 <Grid.ColumnDefinitions>

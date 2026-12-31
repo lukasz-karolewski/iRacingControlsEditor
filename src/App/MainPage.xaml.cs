@@ -19,6 +19,12 @@ public sealed partial class MainPage : Page
     Scope scope = Scope.Main;
     bool loading, dialogOpen;
 
+    // Press-to-find: while the search box has focus, a wheel button or pedal becomes the search.
+    readonly DispatcherTimer searchTimer = new() { Interval = TimeSpan.FromMilliseconds(15) };
+    InputDevices? searchInputs;
+    Binding? pressed;
+    string pressedText = "";
+
     public MainPage(string folder, IntPtr window)
     {
         (this.folder, this.window) = (folder, window);
@@ -29,6 +35,8 @@ public sealed partial class MainPage : Page
         ShowBox.ItemsSource = ShowOptions;
         ShowBox.SelectedIndex = 0;
         loading = false;
+        searchTimer.Tick += SearchTimer_Tick;
+        Unloaded += (_, _) => StopListening();
         Load();
     }
 
@@ -138,18 +146,61 @@ public sealed partial class MainPage : Page
     {
         var q = Search.Text.Trim();
         var category = CategoryBox.SelectedIndex > 0 ? (string)CategoryBox.SelectedItem : null;
-        BindingList.ItemsSource = rows.Where(r =>
+        var shown = rows.Where(r =>
             (category is null || r.Category == category)
-            && (r.Label.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+            && (pressed is not null ? r.Binding.Uses(pressed) : r.Label.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
                 || r.Assigned && r.BindingText.Contains(q, StringComparison.OrdinalIgnoreCase))
             && ShowBox.SelectedIndex switch
             {
                 1 => r.Assigned, 2 => !r.Assigned, 3 => r.Overridden, 4 => r.Conflict != "", 5 => r.Offline != "", _ => true,
             }).ToList();
+        BindingList.ItemsSource = shown;
+        EmptyText.Text = shown.Count > 0 || rows.Count == 0 ? "" : pressed is not null ? $"Nothing uses {pressed.InputText.Replace("Axis", "axis").Replace("Button", "button").Replace("Hat", "hat")}." : "No controls match.";
     }
 
     void CarFilter_Changed(object sender, RoutedEventArgs e) { if (!loading && workspace is not null) ApplyCarFilter(); }
     void Filter_Changed(object sender, RoutedEventArgs e) { if (!loading) ApplyFilter(); }
+
+    void Search_Changed(object sender, RoutedEventArgs e)
+    {
+        if (Search.Text != pressedText) pressed = null; // typed over
+        if (!loading) ApplyFilter();
+    }
+
+    void Search_GotFocus(object sender, RoutedEventArgs e)
+    {
+        StopListening();
+        try { searchInputs = new(window); }
+        catch (SharpGen.Runtime.SharpGenException) { return; } // typing still works
+        searchTimer.Start();
+    }
+
+    void Search_LostFocus(object sender, RoutedEventArgs e) => StopListening();
+
+    void StopListening()
+    {
+        searchTimer.Stop();
+        searchInputs?.Dispose();
+        searchInputs = null;
+    }
+
+    [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+    private static partial IntPtr GetForegroundWindow();
+
+    void SearchTimer_Tick(object? sender, object e)
+    {
+        // Do not react to driving while another window, such as the sim, is in front.
+        if (GetForegroundWindow() != window) { searchInputs?.Restart(); return; }
+        if (searchInputs?.Poll(true, true) is not { } input) return;
+        pressed = input;
+        pressedText = input.Describe(DeviceName);
+        loading = true;
+        CategoryBox.SelectedIndex = ShowBox.SelectedIndex = 0; // other filters could hide the answer
+        loading = false;
+        Search.Text = pressedText;
+        Search.SelectAll(); // so typing starts a new search
+        ApplyFilter();
+    }
 
     void Car_Changed(object sender, SelectionChangedEventArgs e)
     {
@@ -169,11 +220,15 @@ public sealed partial class MainPage : Page
     {
         var row = RowOf(sender);
         using var dialog = new CaptureDialog(workspace!, scope, row, window, DeviceName);
-        if (await ShowAsync(dialog) == ContentDialogResult.Primary && dialog.Result is { } b)
+        var answer = await ShowAsync(dialog);
+        if (answer == ContentDialogResult.None || dialog.Result is not { } b) return;
+        RefreshDevices();
+        Try(() =>
         {
-            RefreshDevices();
-            Try(() => workspace!.Set(scope, row.Name, b));
-        }
+            workspace!.Set(scope, row.Name, b);
+            if (answer == ContentDialogResult.Primary)
+                foreach (var other in dialog.Conflicts) workspace.Set(scope, other, Binding.None);
+        });
     }
 
     void Try(Action edit)

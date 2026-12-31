@@ -10,7 +10,9 @@ Windows app (WinUI 3, .NET 10) for editing iRacing key, button and axis bindings
   to each member's car file. Common ones (GT3, GT4, Trucks…) are there from the start.
   "Visor tear-offs (no wipers)" holds the cars without a windshield, so one button can work the wipers or the tear-off,
   whichever the car has. iRacing gives every car without a windshield tear-offs; cars that are unclear were left out.
-- **Bind…** listens for a key, button, hat or axis. Conflicts and disconnected devices are flagged.
+- **Bind…** listens for a key, button, hat or axis. If something else already uses that input, you can
+  replace it or use it for both.
+- **Search** finds controls by name or key. With the cursor in the box, press a wheel button to see what it does.
 - **Devices…** moves every binding from one device to another, for when Windows gives a wheel a new ID.
   Bindings whose input is already used on the new device are listed and stay where they are.
 - Saving shows every change first, and copies the old files to `%LOCALAPPDATA%\iRacingControlsEditor\backups`.

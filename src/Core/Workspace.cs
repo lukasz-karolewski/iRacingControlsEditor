@@ -123,6 +123,30 @@ public sealed class Workspace
         return [.. Names.Where(n => n != name && Get(s, n).SameAs(b) && Controls.Context(n) == Controls.Context(name))];
     }
 
+    /// <summary>
+    /// Conflicts that would appear only in groups or cars that inherit this binding, because of their own bindings.
+    /// </summary>
+    public IReadOnlyList<(Scope Scope, IReadOnlyList<string> Others)> InheritedConflicts(Scope s, string name, Binding b)
+    {
+        var found = new List<(Scope, IReadOnlyList<string>)>();
+        if (s.Kind == ScopeKind.Car) return found;
+        var known = Conflicts(s, name, b);
+        void Check(Scope view, IEnumerable<string> alsoKnown)
+        {
+            var others = Conflicts(view, name, b).Except(known).Except(alsoKnown).ToList();
+            if (others.Count > 0) found.Add((view, others));
+        }
+        if (s == Scope.Main)
+            foreach (var g in groups.Where(g => g.Bindings.Count > 0 && !g.Bindings.ContainsKey(name))) Check(Scope.Group(g.Name), []);
+        foreach (var car in Cars.Select(Scope.Car).Where(c => OverrideCount(c) > 0 && !IsOverridden(c, name)))
+        {
+            var g = GroupOf(car.Name);
+            if (s.Kind == ScopeKind.Group ? g?.Name != s.Name : GroupSource(car, name) is not null) continue;
+            Check(car, g is null ? [] : Conflicts(Scope.Group(g.Name), name, b));
+        }
+        return found;
+    }
+
     /// <summary>Why a group cannot have this name, or null if it can.</summary>
     public string? NameProblem(string name, CarGroup? self = null) =>
         string.IsNullOrWhiteSpace(name) ? "Enter a name."

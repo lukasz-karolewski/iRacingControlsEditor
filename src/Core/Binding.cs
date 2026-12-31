@@ -36,6 +36,10 @@ public sealed record Binding
     /// <summary>Same assignment, ignoring the product GUID, which older files do not store.</summary>
     public bool SameAs(Binding other) => this with { Product = default } == other with { Product = default };
 
+    /// <summary>True if this uses the pressed button or moved axis, in either direction and also as part of a combination.</summary>
+    public bool Uses(Binding input) => UsesDevice && Type == input.Type && Device == input.Device
+        && (Type == BindingType.Axis ? Axis == input.Axis : (Buttons & input.Buttons) != 0);
+
     public string Describe(Func<Guid, string> deviceName)
     {
         if (Raw is not null) return "Unrecognised (kept as is)";
