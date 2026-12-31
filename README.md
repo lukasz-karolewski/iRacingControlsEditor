@@ -14,7 +14,8 @@ If a main binding is changed inside iRacing, cars that already have a file keep 
 
 ## Build
 
-From WSL: `./dev.sh test`, `./dev.sh build` or `./dev.sh publish`. The script copies the sources to
+From WSL: `./dev.sh test` or `./dev.sh build`. A build makes a single `.exe` and copies it to
+`D:\Programs\iRacingControlsEditor` (set `INSTALL_DIR` to a WSL path to change that). The script copies the sources to
 `%LOCALAPPDATA%\iRacingControlsEditorDev\work` and builds there, using the .NET SDK in
 `%LOCALAPPDATA%\iRacingControlsEditorDev\sdk` if present, otherwise `dotnet.exe` from PATH.
 
