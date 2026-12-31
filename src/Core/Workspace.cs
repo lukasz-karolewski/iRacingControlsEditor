@@ -42,12 +42,12 @@ public sealed class Workspace
         main = new(mainBytes);
         saved = main.Names.ToDictionary(n => n, n => main[n]);
         current = new(saved);
-        if (File.Exists(GroupPath)) groups = GroupStore.Read(groupBytes = File.ReadAllBytes(GroupPath));
-        groupsAsLoaded = GroupStore.Write(groups);
-
         var setups = Path.Combine(folder, "setups");
         Cars = Directory.Exists(setups)
             ? [.. Directory.GetDirectories(setups).Select(d => Path.GetFileName(d)!).Order(StringComparer.OrdinalIgnoreCase)] : [];
+        // Until groups are first changed and saved, start with the usual ones. They hold no bindings, so nothing needs writing.
+        groups = File.Exists(GroupPath) ? GroupStore.Read(groupBytes = File.ReadAllBytes(GroupPath)) : [.. GroupStore.Suggest(Cars)];
+        groupsAsLoaded = GroupStore.Write(groups);
         var bad = new Dictionary<string, string>();
         foreach (var car in Cars.Where(c => File.Exists(CarPath(c))))
         {

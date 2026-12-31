@@ -76,7 +76,7 @@ public sealed partial class MainPage : Page
     {
         if (workspace is null) return;
         scopes = [new(Scope.Main), .. workspace.Groups.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).Select(g => new ScopeRow(Scope.Group(g.Name))),
-            .. workspace.Cars.Select(c => new ScopeRow(Scope.Car(c)))];
+            .. workspace.Cars.OrderBy(CarCatalog.Name, StringComparer.CurrentCultureIgnoreCase).Select(c => new ScopeRow(Scope.Car(c)))];
         if (scopes.All(s => s.Scope != scope)) scope = Scope.Main;
         foreach (var s in scopes) s.Refresh(workspace);
         foreach (var r in rows) r.Refresh(workspace, scope, DeviceName, Connected);
@@ -92,7 +92,7 @@ public sealed partial class MainPage : Page
         ReloadButton.Content = plan.Count > 0 ? "Discard changes" : "Reload";
         Status.Text = plan.Count == 0 ? "No unsaved changes" : $"Unsaved changes in {plan.Count} file{(plan.Count == 1 ? "" : "s")}";
         var group = CurrentGroup;
-        Heading.Text = scope.Kind == ScopeKind.Main ? "All cars" : scope.Name;
+        Heading.Text = ScopeRow.TitleOf(scope);
         Subheading.Text = scope.Kind switch
         {
             ScopeKind.Main => "These bindings apply to every car, except where its group or the car itself has its own.",
@@ -127,7 +127,7 @@ public sealed partial class MainPage : Page
         loading = true;
         var q = CarSearch.Text.Trim();
         var shown = scopes.Where(s => s.Scope == Scope.Main || s.Scope == scope
-            || (s.Title.Contains(q, StringComparison.OrdinalIgnoreCase) || s.GroupName.Contains(q, StringComparison.OrdinalIgnoreCase))
+            || s.Matches(q)
                 && (CustomOnly.IsChecked != true || s.Customized)).ToList();
         CarList.ItemsSource = shown;
         CarList.SelectedItem = shown.First(s => s.Scope == scope);
@@ -193,7 +193,7 @@ public sealed partial class MainPage : Page
             case ContentDialogResult.Secondary:
                 int n = workspace!.AddSuggestedGroups();
                 Say(InfoBarSeverity.Informational, n == 0 ? "No groups to add" : $"Added {n} group{(n == 1 ? "" : "s")}",
-                    n == 0 ? "The suggested groups exist already, or their cars are in other groups." : "They were guessed from folder names, so check their cars. Bindings have not changed.");
+                    n == 0 ? "The suggested groups exist already, or their cars are in other groups." : "Bindings have not changed.");
                 break;
             default: return;
         }
@@ -278,7 +278,7 @@ public sealed partial class MainPage : Page
         if (clashes.Count > 0)
         {
             var list = string.Join("\n", clashes.Select(c =>
-                $"{(c.Scope == Scope.Main ? "" : $"{c.Scope.Name}: ")}{Controls.Label(c.Control)}  ·  {c.Binding.InputText}  ·  used by {string.Join(", ", c.Others.Select(Controls.Label))}"));
+                $"{(c.Scope == Scope.Main ? "" : $"{ScopeRow.TitleOf(c.Scope)}: ")}{Controls.Label(c.Control)}  ·  {c.Binding.InputText}  ·  used by {string.Join(", ", c.Others.Select(Controls.Label))}"));
             var dialog = new ContentDialog
             {
                 Title = $"{clashes.Count} binding{(clashes.Count == 1 ? "" : "s")} would clash",
@@ -303,7 +303,7 @@ public sealed partial class MainPage : Page
         var text = string.Join("\n\n", plan.GroupBy(f => (New: f.Before is null, Changes: f.IsGroupFile ? "Your groups and which cars are in them"
                 : f.Changes.Count == 0 ? "    Same as the main bindings, not its group's" : string.Join("\n", f.Changes.Select(c => $"    {Controls.Label(c.Control)}:  {Text(c.Old)}  →  {Text(c.New)}"))))
             .Select(g => g.First().IsGroupFile ? g.Key.Changes
-                : $"{(g.Count() > 1 ? $"{g.Count()} cars: " : "")}{string.Join(", ", g.Select(f => f.Scope == Scope.Main ? "All cars" : f.Scope.Name))}{(g.Key.New ? " (new)" : "")}\n{g.Key.Changes}"));
+                : $"{(g.Count() > 1 ? $"{g.Count()} cars: " : "")}{string.Join(", ", g.Select(f => ScopeRow.TitleOf(f.Scope)))}{(g.Key.New ? " (new)" : "")}\n{g.Key.Changes}"));
         string Text(Binding b) => b == Binding.None ? "not assigned" : b.Describe(DeviceName);
         var dialog = new ContentDialog
         {

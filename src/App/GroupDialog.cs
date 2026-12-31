@@ -38,17 +38,17 @@ public sealed partial class GroupDialog : ContentDialog
                 foreach (var b in boxes) b.IsChecked = s?.Cars.Contains((string)b.Tag) == true;
             };
             panel.Children.Add(start);
-            SecondaryButtonText = "Add suggested";
+            SecondaryButtonText = "Restore defaults";
         }
         name.Text = group?.Name ?? "";
         panel.Children.Add(name);
         panel.Children.Add(problem);
 
         var list = new StackPanel();
-        foreach (var car in workspace.Cars.OrderByDescending(c => group?.Cars.Contains(c) == true))
+        foreach (var car in workspace.Cars.OrderByDescending(c => group?.Cars.Contains(c) == true).ThenBy(CarCatalog.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var other = workspace.GroupOf(car) is { } g && g != group ? $"  (now in {g.Name})" : "";
-            var box = new CheckBox { Content = car + other, Tag = car, IsChecked = group?.Cars.Contains(car) == true };
+            var box = new CheckBox { Content = CarCatalog.Name(car) + other, Tag = car, IsChecked = group?.Cars.Contains(car) == true };
             boxes.Add(box);
             list.Children.Add(box);
         }
@@ -57,7 +57,7 @@ public sealed partial class GroupDialog : ContentDialog
         search.TextChanged += (_, _) =>
         {
             foreach (var b in boxes)
-                b.Visibility = ((string)b.Tag).Contains(search.Text.Trim(), StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+                b.Visibility = $"{b.Content} {b.Tag}".Contains(search.Text.Trim(), StringComparison.CurrentCultureIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
         };
         panel.Children.Add(search);
         panel.Children.Add(new ScrollViewer { Content = list, Height = 260 });

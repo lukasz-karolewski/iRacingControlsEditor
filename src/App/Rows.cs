@@ -15,11 +15,15 @@ public abstract class Row : INotifyPropertyChanged
 public sealed class ScopeRow(Scope scope) : Row
 {
     public Scope Scope => scope;
-    public string Title => scope.Kind == ScopeKind.Main ? "All cars" : scope.Name;
-    public override string ToString() => $"{Title}, {Detail}"; // read out by screen readers
+    public string Title => TitleOf(scope);
+    public static string TitleOf(Scope s) => s.Kind switch { ScopeKind.Main => "All cars", ScopeKind.Car => CarCatalog.Name(s.Name), _ => s.Name };
+    public Visibility GroupIconVisibility => Show(scope.Kind == ScopeKind.Group);
+    public override string ToString() => $"{(scope.Kind == ScopeKind.Group ? "Group " : "")}{Title}, {Detail}"; // read out by screen readers
     public string Detail { get; private set; } = "";
     /// <summary>The car's group, so that searching for a group also finds its cars.</summary>
     public string GroupName { get; private set; } = "";
+    public bool Matches(string q) => Title.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+        || scope.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || GroupName.Contains(q, StringComparison.OrdinalIgnoreCase);
     public bool Customized { get; private set; }
     public Visibility DetailVisibility => Show(Detail != "");
 
@@ -33,7 +37,7 @@ public sealed class ScopeRow(Scope scope) : Row
             case ScopeKind.Main: parts.Add("Main bindings"); break;
             case ScopeKind.Group:
                 int cars = w.Groups.First(g => g.Name == scope.Name).Cars.Count;
-                parts.AddRange(["Group", $"{cars} car{(cars == 1 ? "" : "s")}", custom]);
+                parts.AddRange([$"{cars} car{(cars == 1 ? "" : "s")}", custom]);
                 break;
             default:
                 GroupName = w.GroupOf(scope.Name)?.Name ?? "";

@@ -270,10 +270,28 @@ public sealed class CoreTests : IDisposable
     }
 
     [Fact]
-    public void SuggestionsFollowFolderNames()
+    public void CatalogNamesAndGroupsCars()
     {
-        var s = GroupStore.Suggest(["bmwm4gt3", "fordgt gt3", "bmwm4gt4", "acuraarx06gtp", "nissangtpzxt", "trucks silverado", "protrucks pro2lite", "mx5 cup"]);
-        Assert.Equal(["GT3:2", "GT4:1", "GTP:1", "Trucks:1", "Off-road trucks:1"], s.Select(g => $"{g.Name}:{g.Cars.Count}"));
+        Assert.Equal("McLaren MP4-12C GT3 (legacy)", CarCatalog.Name("mclarenmp4"));
+        Assert.Equal("GT3", CarCatalog.Group("mclarenmp4"));
+        Assert.Equal("Porsche Cup", CarCatalog.Group("porsche992cup"));
+        Assert.Equal("brandnewgt3", CarCatalog.Name("brandnewgt3"));
+        Assert.Equal("GT3", CarCatalog.Group("brandnewgt3"));
+        Assert.Null(CarCatalog.Group("mx5 mx52016"));
+        Assert.All(["protrucks pro2lite", "formulavee", "dallarair18", "dirtsprint winged 410", "streetstock"],
+            c => Assert.Equal("Visor tear-offs (no wipers)", CarCatalog.Group(c)));
+    }
+
+    [Fact]
+    public void DefaultGroupsNeedNoSaveUntilChanged()
+    {
+        Car("bmwm4gt3"); Car("mx5 mx52016"); var w = Open();
+        var g = Assert.Single(w.Groups);
+        Assert.Equal("GT3", g.Name);
+        Assert.Empty(w.Plan());
+        w.DeleteGroup(g);
+        Save(w);
+        Assert.Empty(new Workspace(dir).Groups); // deleted for good
     }
 
     /// <summary>Set IRACING_DIR to check real files: every binding must be understood and re-encode identically.</summary>
@@ -290,6 +308,8 @@ public sealed class CoreTests : IDisposable
             foreach (var n in f.Names) { Assert.Null(f[n].Raw); f[n] = f[n]; }
             Assert.Equal(bytes, f.ToBytes());
         }
-        Assert.Empty(new Workspace(real).Plan());
+        var w = new Workspace(real);
+        Assert.Empty(w.Plan());
+        Assert.DoesNotContain(w.Cars, c => CarCatalog.Name(c) == c);
     }
 }

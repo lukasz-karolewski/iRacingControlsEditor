@@ -75,32 +75,9 @@ public static class GroupStore
         Buttons = d.Buttons is null ? 0 : UInt128.Parse(d.Buttons, NumberStyles.HexNumber, CultureInfo.InvariantCulture),
     };
 
-    /// <summary>
-    /// Starting points guessed from iRacing's folder names. Names are not always telling
-    /// (mclarenmp4 is a GT3 car), so these are meant to be adjusted.
-    /// </summary>
-    public static IReadOnlyList<CarGroup> Suggest(IEnumerable<string> cars)
-    {
-        static bool Has(string c, string s) => c.Contains(s, StringComparison.OrdinalIgnoreCase);
-        static bool Starts(string c, params string[] s) => s.Any(x => c.StartsWith(x, StringComparison.OrdinalIgnoreCase));
-        (string Name, Func<string, bool> Match)[] rules =
-        [
-            ("GT3", c => Has(c, "gt3") || c == "mclarenmp4"),
-            ("GT4", c => Has(c, "gt4")),
-            ("GTP", c => c.EndsWith("gtp", StringComparison.OrdinalIgnoreCase) || c is "bmwlmdh" or "ferrari499p"),
-            ("GTE", c => c.EndsWith("gte", StringComparison.OrdinalIgnoreCase) || c is "porsche991rsr" or "fordgt2017"),
-            ("Stock cars", c => Starts(c, "stockcars ", "stockcars2 ")),
-            ("Trucks", c => Starts(c, "trucks ")),
-            ("Off-road trucks", c => Starts(c, "protrucks ")),
-            ("Supercars", c => Starts(c, "supercars ", "v8supercars ")),
-            ("Dirt oval", c => Starts(c, "dirt")),
-        ];
-        var groups = rules.Select(r => new CarGroup { Name = r.Name }).ToList();
-        foreach (var c in cars)
-        {
-            int i = Array.FindIndex(rules, r => r.Match(c));
-            if (i >= 0) groups[i].Cars.Add(c);
-        }
-        return [.. groups.Where(g => g.Cars.Count > 0)];
-    }
+    /// <summary>The usual groups for these cars, without any bindings.</summary>
+    public static IReadOnlyList<CarGroup> Suggest(IEnumerable<string> cars) =>
+        [.. cars.Select(c => (Car: c, Group: CarCatalog.Group(c))).Where(x => x.Group is not null).GroupBy(x => x.Group!)
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new CarGroup { Name = g.Key, Cars = new(g.Select(x => x.Car), StringComparer.OrdinalIgnoreCase) })];
 }

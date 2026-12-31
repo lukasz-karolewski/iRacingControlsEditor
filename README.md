@@ -7,7 +7,9 @@ Windows app (WinUI 3, .NET 10) for editing iRacing key, button and axis bindings
   treated as custom; everything else follows its group, then the main bindings, when you save.
 - **A group** holds bindings shared by several cars, such as GT3. A car is in at most one group. Groups are this app's
   idea, not iRacing's: they are stored in `Documents\iRacing\controls-editor-groups.json`, and saving writes the result
-  to each member's car file. The app can suggest groups based on folder names.
+  to each member's car file. Common ones (GT3, GT4, Trucks…) are there from the start.
+  "Visor tear-offs (no wipers)" holds the cars without a windshield, so one button can work the wipers or the tear-off,
+  whichever the car has. iRacing gives every car without a windshield tear-offs; cars that are unclear were left out.
 - **Bind…** listens for a key, button, hat or axis. Conflicts and disconnected devices are flagged.
 - **Devices…** moves every binding from one device to another, for when Windows gives a wheel a new ID.
   Bindings whose input is already used on the new device are listed and stay where they are.
@@ -30,6 +32,11 @@ From Windows, with the .NET 10 SDK:
 
 Set `IRACING_DIR` to an iRacing folder to also run the read-only round-trip test on real files.
 Start the app with `--folder <path>` to edit a copy instead of the real folder.
+
+## Car names
+
+`src/Core/cars.json` maps iRacing's car folders to names and default groups. Cars that are missing from it show their
+folder name. See `THIRD-PARTY.md` for its sources.
 
 ## File format
 

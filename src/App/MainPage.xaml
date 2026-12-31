@@ -4,7 +4,7 @@
     xmlns:local="using:ControlsEditor">
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="290" />
+            <ColumnDefinition Width="340" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
@@ -21,7 +21,10 @@
                 <ListView.ItemTemplate>
                     <DataTemplate x:DataType="local:ScopeRow">
                         <StackPanel Padding="0,8">
-                            <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="14" Visibility="{x:Bind GroupIconVisibility}" />
+                                <TextBlock Text="{x:Bind Title}" ToolTipService.ToolTip="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
                             <TextBlock Text="{x:Bind Detail, Mode=OneWay}" Visibility="{x:Bind DetailVisibility, Mode=OneWay}"
                                 Style="{ThemeResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
